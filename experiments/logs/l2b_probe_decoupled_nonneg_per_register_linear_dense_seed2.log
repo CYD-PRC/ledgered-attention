@@ -1,0 +1,10 @@
+[onehot-probe] controller=linear mode=per_register read=dense force_onehot=True read_st=True cand_bounds=sigmoid simplex_proj=none addr_mode=decoupled steps=600 T_train=8 params=37
+  step 150: loss=0.6927 acc=0.517 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.476
+  step 300: loss=0.6931 acc=0.517 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.527
+  step 450: loss=0.6931 acc=0.517 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.628
+  step 600: loss=0.1655 acc=1.000 exact=1.000 max=1.000 sum_err=0.000 addr_max=0.649
+  --- final evaluation ---
+  T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.634, 0.642] addr_max=0.649 onehot_frac=0.000
+  T= 16: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.501 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.634, 0.641] addr_max=0.649 onehot_frac=0.000
+  T= 32: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.498 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.636, 0.643] addr_max=0.651 onehot_frac=0.000
+  T= 64: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.499 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.634, 0.641] addr_max=0.648 onehot_frac=0.000

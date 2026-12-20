@@ -1,0 +1,10 @@
+[onehot-probe] controller=mlp mode=per_register read=onehot force_onehot=True read_st=True steps=600 T_train=8 params=101
+  step 150: loss=0.6939 acc=0.517 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.801
+  step 300: loss=0.6932 acc=0.483 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.642
+  step 450: loss=0.6924 acc=0.483 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.855
+  step 600: loss=0.6934 acc=0.483 exact=0.483 max=1.000 sum_err=0.000 addr_max=0.802
+  --- final evaluation ---
+  T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.198, 0.802] addr_max=0.802 onehot_frac=0.504
+  T= 16: acc=0.499 exact_onehot=0.499 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.198, 0.802] addr_max=0.802 onehot_frac=0.506
+  T= 32: acc=0.502 exact_onehot=0.502 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.196, 0.804] addr_max=0.804 onehot_frac=0.510
+  T= 64: acc=0.501 exact_onehot=0.501 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.197, 0.803] addr_max=0.803 onehot_frac=0.508

@@ -1,0 +1,22 @@
+== Full LedgeredLayer alignment check ==
+[1] formula alignment: max|actual - coordinate-wise shared formula| = 5.960e-08
+    addr(actual)=[0.4, 0.3, 0.2, 0.1] gate=[0.8, 0.5, 0.2] cand=[0.1, 0.7, 0.9]
+    regs_before=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.0, 0.0, 0.0]]
+    regs_after =[[0.032, 0.14, 0.072], [0.024, 0.105, 0.054], [0.856, 0.97, 0.996], [0.008, 0.035, 0.018]]
+[2] sigmoid candidate, 200 trials (K=4, D=4, B=8):
+    argmax flips = 0/200; exact-one-hot preserved = 0/200; max formula err = 5.960e-08
+[3] tanh candidate counterexample (cand_bounds='tanh'):
+    addr=[0.9999999, 1e-07] gate=[0.952574, 0.952574] cand=[-0.995055, -0.995055]
+    regs_before=[[1.0, 1.0], [0.0, 0.0]]
+    regs_after =[[-0.9004, -0.9004], [-0.0, -0.0]]
+    argmax before=[0, 0] after=[1, 1]
+[4] sigmoid example: before=[1,0], after=[0.775, 0.225] (argmax stays 0, but exact one-hot is not preserved)
+
+ALIGNMENT SUMMARY:
+- full LedgeredLayer = D independent coordinate-wise K-register shared-scalar writes;
+- address softmax gives a_k<=1 (and sum=1), shared gate/cand per coordinate;
+- with cand_bounds='sigmoid' (c_d in (0,1)), Lean `onehot_shared_scalar_no_sum_no_flip`
+  applies coordinate-wise: one-step argmax of one-hot slice cannot flip;
+- default cand_bounds='tanh' violates c_d>=0 and CAN flip in one step (counterexample above);
+- theorem is single-step + one-hot input; exact one-hot and multi-step are NOT claimed.
+ALL FULL-LAYER ALIGNMENT CHECKS PASSED

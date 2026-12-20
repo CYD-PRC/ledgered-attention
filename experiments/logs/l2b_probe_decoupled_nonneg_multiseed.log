@@ -1,0 +1,28 @@
+Decoupled-address nonnegative one-hot probe — per_register multiseed summary
+Config: --mode per_register --force_onehot --read_st --cand_bounds sigmoid --addr_mode decoupled --steps 600 --seed 0..4
+Each line is the T=8 final evaluation from one run.
+
+=== decoupled nonneg per_register linear dense (5 seeds, 600 steps) ===
+seed=0 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.605, 0.634] addr_max=0.634 onehot_frac=0.000
+seed=1 T=  8: acc=0.524 exact_onehot=0.476 (q0=0.080, q1=0.846) state1_frac=0.882 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.754, 0.794] addr_max=0.828 onehot_frac=0.000
+seed=2 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.634, 0.642] addr_max=0.649 onehot_frac=0.000
+seed=3 T=  8: acc=0.524 exact_onehot=0.476 (q0=0.080, q1=0.846) state1_frac=0.882 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.688, 0.88] addr_max=0.880 onehot_frac=0.000
+seed=4 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.8, 0.846] addr_max=0.846 onehot_frac=0.000
+=== decoupled nonneg per_register linear onehot (5 seeds, 600 steps) ===
+seed=0 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.5, 0.638] addr_max=0.697 onehot_frac=0.000
+seed=1 T=  8: acc=0.517 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.577, 0.628] addr_max=0.644 onehot_frac=0.000
+seed=2 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.665, 0.677] addr_max=0.884 onehot_frac=0.000
+seed=3 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.673, 0.649] addr_max=0.930 onehot_frac=0.000
+seed=4 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.655, 0.368] addr_max=0.655 onehot_frac=0.000
+=== decoupled nonneg per_register mlp dense (5 seeds, 600 steps) ===
+seed=0 T=  8: acc=0.551 exact_onehot=0.449 (q0=0.452, q1=0.446) state1_frac=0.496 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.956, 0.901] addr_max=0.956 onehot_frac=0.000
+seed=1 T=  8: acc=0.551 exact_onehot=0.449 (q0=0.452, q1=0.446) state1_frac=0.496 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.887, 0.932] addr_max=0.932 onehot_frac=0.000
+seed=2 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.544, 0.559] addr_max=0.559 onehot_frac=0.504
+seed=3 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.542, 0.621] addr_max=0.621 onehot_frac=0.504
+seed=4 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.543, 0.633] addr_max=0.635 onehot_frac=0.504
+=== decoupled nonneg per_register mlp onehot (5 seeds, 600 steps) ===
+seed=0 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.503, 0.537] addr_max=0.989 onehot_frac=0.504
+seed=1 T=  8: acc=0.517 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.541, 0.532] addr_max=0.991 onehot_frac=0.504
+seed=2 T=  8: acc=0.483 exact_onehot=0.483 (q0=1.000, q1=0.000) state1_frac=0.000 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.542, 0.674] addr_max=0.985 onehot_frac=0.504
+seed=3 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.518, 0.522] addr_max=0.522 onehot_frac=0.504
+seed=4 T=  8: acc=1.000 exact_onehot=1.000 (q0=1.000, q1=1.000) state1_frac=0.517 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.544, 0.581] addr_max=0.581 onehot_frac=0.504

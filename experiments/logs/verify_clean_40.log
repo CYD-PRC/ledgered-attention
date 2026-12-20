@@ -1,0 +1,19 @@
+== 1. 源码扫描 (9 个 .lean 文件) ==
+  [PASS] 无 "sorry" 出现 (hits=0)
+  [PASS] 无 axiom/opaque 声明 (hits=0)
+  [PASS] LedgerWriteCapBound 未被 Conjectures.lean 之外的文件引用 (hits=2, bad=0)
+  源码中的 theorem/lemma 数: 40
+  (LedgeredAttention.attn_reciprocal_iff, LedgeredAttention.attn_reciprocal_of_key_smul, LedgeredAttention.attn_self_reciprocal, LedgeredAttention.defect_addC, LedgeredAttention.defect_attn, LedgeredAttention.defect_eq_zero_iff, LedgeredAttention.effFull_defect_of_transpose, LedgeredAttention.effFull_nonrecip_imp, LedgeredAttention.effFull_reciprocal_of_detC_zero, LedgeredAttention.effFull_reciprocal_of_symmetric_ledger, LedgeredAttention.effScalar_nonrecip_imp, LedgeredAttention.effScalar_reciprocal_of_wedge_zero, LedgeredAttention.ledger_inv_diff, LedgeredAttention.ledgerBlock_defect_of_transpose, LedgeredAttention.ledgerFixedPoint, LedgeredAttention.ledgerScalar_defect, LedgeredAttention.ledgerScalar_no_wedge_of_reciprocal, LedgeredAttention.linear_toggle_impossible, LedgeredAttention.linear_toggle_no_encoding, LedgeredAttention.onehot_nonneg_flip_impossible, LedgeredAttention.onehot_nonneg_write_preserves_argmax, LedgeredAttention.oneMinus_mul_ledgerInv, LedgeredAttention.outer_sandwich_eq, LedgeredAttention.outer_transpose_mul_outer_symm, LedgeredAttention.sandwich_skew2, LedgeredAttention.skewDefect_symm_plus, LedgeredAttention.skewDefect_with_inverse, LedgeredAttention.symm_effFull_of_outer_B, LedgeredAttention.symm_of_symmetric_ledger_matrix, LedgeredAttention.wedge_law_ledgered_attention, LedgeredAttention.witness_cb_wedge, LedgeredAttention.witness_defect, LedgeredAttention.witness_from_law, LedgeredAttention.witness_qk_wedge, LedgeredAttention.witness_via_law, LedgeredAttention.witness2_defect, LedgeredAttention.witness2_detB, LedgeredAttention.witness2_detI, LedgeredAttention.witness2_from_law, LedgeredAttention.witness2_via_law)
+== 2. 同步源码到构建目录 ==
+  build dir: D:\lean-pkgs\ledgered-attention\build
+== 3. lake build ==
+  [PASS] lake build exit=0 time=45.1s : ✔ [1264/1266] Built LedgeredAttention.MatrixLedger (9.7s) | ✔ [1265/1266] Built LedgeredAttention (8.3s) | Build completed successfully (1266 jobs).
+== 4. #print axioms 审计输出 ==
+  审计输出条目数: 40
+  [PASS] 审计条目数 = 源码 theorem 数 (40 vs 40)
+  [PASS] 没有漏审的 theorem (missing=0)
+  [PASS] 审计输出里没有多余条目 (extra=0)
+  [PASS] 所有 theorem 的 axiom ⊆ {propext, Classical.choice, Quot.sound}
+  审计日志已写入: <local-project-dir>\scripts\audit_output.txt
+
+== ALL CHECKS PASSED ==

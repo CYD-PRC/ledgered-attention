@@ -1,0 +1,10 @@
+[onehot-probe] controller=mlp mode=shared read=onehot steps=600 T_train=8 params=83
+  step 150: loss=0.6955 acc=0.517 exact=0.000 max=0.579 sum_err=0.145 addr_max=0.590
+  step 300: loss=0.6932 acc=0.483 exact=0.000 max=0.579 sum_err=0.145 addr_max=0.590
+  step 450: loss=0.6924 acc=0.483 exact=0.000 max=0.579 sum_err=0.145 addr_max=0.590
+  step 600: loss=0.6934 acc=0.483 exact=0.000 max=0.579 sum_err=0.145 addr_max=0.590
+  --- final evaluation ---
+  T=  8: acc=0.483 exact_onehot=0.000 (q0=0.000, q1=0.000) state1_frac=0.000 mean_max=0.579 sum_err=0.145 write_addr_mean=[0.59, 0.41] addr_max=0.590 onehot_frac=0.000
+  T= 16: acc=0.501 exact_onehot=0.000 (q0=0.000, q1=0.000) state1_frac=0.007 mean_max=0.513 sum_err=0.139 write_addr_mean=[0.59, 0.41] addr_max=0.590 onehot_frac=0.000
+  T= 32: acc=0.502 exact_onehot=0.000 (q0=0.000, q1=0.000) state1_frac=0.217 mean_max=0.485 sum_err=0.115 write_addr_mean=[0.591, 0.409] addr_max=0.591 onehot_frac=0.000
+  T= 64: acc=0.503 exact_onehot=0.000 (q0=0.000, q1=0.000) state1_frac=0.352 mean_max=0.474 sum_err=0.097 write_addr_mean=[0.592, 0.408] addr_max=0.592 onehot_frac=0.000

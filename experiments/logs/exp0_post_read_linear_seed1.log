@@ -1,0 +1,10 @@
+[exp0] write_input=post_read write_controller=linear layers=1 registers=1 d=16 steps=400 T_train=8 params=4211
+  step 100: loss=0.4310  T=8 acc=0.705
+  step 200: loss=0.2953  T=8 acc=0.862
+  step 300: loss=0.1744  T=8 acc=0.908
+  step 400: loss=0.0335  T=8 acc=0.996
+  --- final evaluation ---
+  T=   8: token acc=0.996  last-position acc=0.977
+  T=  16: token acc=0.836  last-position acc=0.457
+  T=  32: token acc=0.664  last-position acc=0.492
+  T=  64: token acc=0.584  last-position acc=0.512

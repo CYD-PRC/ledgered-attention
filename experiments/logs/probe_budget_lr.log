@@ -1,0 +1,15 @@
+[budget-scan] plan=lr pid_note=budget
+  settings: steps=1200 per_register decoupled sigmoid force_onehot read_st
+  linear+onehot seed=0 lr=0.001: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6932 solved=False elapsed=16.3s
+  linear+onehot seed=0 lr=0.01: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6810 solved=False elapsed=10.9s
+  linear+onehot seed=1 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6932 solved=False elapsed=10.7s
+  linear+onehot seed=1 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6925 solved=False elapsed=10.9s
+  linear+onehot seed=2 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6930 solved=False elapsed=10.4s
+  linear+onehot seed=2 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6933 solved=False elapsed=11.1s
+  mlp+onehot seed=0 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6931 solved=False elapsed=14.4s
+  mlp+onehot seed=0 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6933 solved=False elapsed=14.4s
+  mlp+onehot seed=1 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6932 solved=False elapsed=14.3s
+  mlp+onehot seed=1 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6926 solved=False elapsed=15.2s
+  mlp+onehot seed=2 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6930 solved=False elapsed=15.1s
+  mlp+onehot seed=2 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6932 solved=False elapsed=15.5s
+[budget-scan] done in 159.2s

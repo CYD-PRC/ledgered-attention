@@ -1,0 +1,39 @@
+== probe_linear_shared_tanh_seed0 ==
+  config: controller=linear mode=shared read=dense cand_bounds=tanh addr_mode=softmax force_onehot=True read_st=True seed=0 steps=600 lr=0.003
+  T=8 eval: acc=1.000 exact_onehot=1.000
+  four transitions (q, token -> target):
+    q=0 token=0 -> target=0: raw=[0.955279, -0.620218] state=[1.0, 0.0] argmax=0 pred=0 ok=True
+    q=0 token=1 -> target=1: raw=[-0.811533, -0.064716] state=[0.0, 1.0] argmax=1 pred=1 ok=True
+    q=1 token=0 -> target=1: raw=[-3.2e-05, 0.719754] state=[0.0, 1.0] argmax=1 pred=1 ok=True
+    q=1 token=1 -> target=0: raw=[-0.062307, -0.425968] state=[1.0, 0.0] argmax=0 pred=0 ok=True
+  all four transitions correct: True
+    exhaustive T=1: sequences=2 token_positions=2 wrong=0 max_state_err=0.00e+00
+    exhaustive T=2: sequences=4 token_positions=8 wrong=0 max_state_err=0.00e+00
+    exhaustive T=3: sequences=8 token_positions=24 wrong=0 max_state_err=0.00e+00
+    exhaustive T=4: sequences=16 token_positions=64 wrong=0 max_state_err=0.00e+00
+    exhaustive T=5: sequences=32 token_positions=160 wrong=0 max_state_err=0.00e+00
+    exhaustive T=6: sequences=64 token_positions=384 wrong=0 max_state_err=0.00e+00
+    exhaustive T=7: sequences=128 token_positions=896 wrong=0 max_state_err=0.00e+00
+    exhaustive T=8: sequences=256 token_positions=2048 wrong=0 max_state_err=0.00e+00
+  exhaustive lengths 1..8: positions=3586 wrong=0
+  wrote experiments\certificates\probe_linear_shared_tanh_seed0.json
+== probe_linear_per_register_decoupled_sigmoid_seed2 ==
+  config: controller=linear mode=per_register read=dense cand_bounds=sigmoid addr_mode=decoupled force_onehot=True read_st=True seed=2 steps=600 lr=0.003
+  T=8 eval: acc=1.000 exact_onehot=1.000
+  four transitions (q, token -> target):
+    q=0 token=0 -> target=0: raw=[0.944379, 0.036957] state=[1.0, 0.0] argmax=0 pred=0 ok=True
+    q=0 token=1 -> target=1: raw=[0.257403, 0.784998] state=[0.0, 1.0] argmax=1 pred=1 ok=True
+    q=1 token=0 -> target=1: raw=[0.066394, 0.953012] state=[0.0, 1.0] argmax=1 pred=1 ok=True
+    q=1 token=1 -> target=0: raw=[0.635248, 0.374979] state=[1.0, 0.0] argmax=0 pred=0 ok=True
+  all four transitions correct: True
+    exhaustive T=1: sequences=2 token_positions=2 wrong=0 max_state_err=0.00e+00
+    exhaustive T=2: sequences=4 token_positions=8 wrong=0 max_state_err=0.00e+00
+    exhaustive T=3: sequences=8 token_positions=24 wrong=0 max_state_err=0.00e+00
+    exhaustive T=4: sequences=16 token_positions=64 wrong=0 max_state_err=0.00e+00
+    exhaustive T=5: sequences=32 token_positions=160 wrong=0 max_state_err=0.00e+00
+    exhaustive T=6: sequences=64 token_positions=384 wrong=0 max_state_err=0.00e+00
+    exhaustive T=7: sequences=128 token_positions=896 wrong=0 max_state_err=0.00e+00
+    exhaustive T=8: sequences=256 token_positions=2048 wrong=0 max_state_err=0.00e+00
+  exhaustive lengths 1..8: positions=3586 wrong=0
+  wrote experiments\certificates\probe_linear_per_register_decoupled_sigmoid_seed2.json
+ALL TRANSITION CERTIFICATES PASSED
