@@ -1,0 +1,10 @@
+[exp0] task=cycle3 write_input=post_read write_controller=linear norm=rms layers=1 registers=1 d=16 steps=400 T_train=8 seed=0 params=4132
+  step 100: loss=0.4735  T=8 acc=0.793
+  step 200: loss=0.2610  T=8 acc=0.904
+  step 300: loss=0.0593  T=8 acc=0.976
+  step 400: loss=0.0229  T=8 acc=0.995
+  --- final evaluation ---
+  T=   8: token acc=0.995  last-position acc=0.969
+  T=  16: token acc=0.767  last-position acc=0.363
+  T=  32: token acc=0.552  last-position acc=0.293
+  T=  64: token acc=0.446  last-position acc=0.297

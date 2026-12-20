@@ -1,0 +1,5 @@
+[exp0] task=toggle write_input=pre_read write_controller=linear norm=layernorm cand_bounds=sigmoid layers=1 registers=1 d=16 steps=2 T_train=4 seed=0 params=4211
+  step 1: loss=0.9873  T=4 acc=0.630
+  step 2: loss=0.7638  T=4 acc=0.630
+  --- final evaluation ---
+  T=   4: token acc=0.630  last-position acc=0.527

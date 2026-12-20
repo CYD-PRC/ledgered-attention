@@ -1,0 +1,183 @@
+{
+  "config": {
+    "name": "probe_linear_per_register_decoupled_sigmoid_seed2",
+    "controller": "linear",
+    "mode": "per_register",
+    "read": "dense",
+    "cand_bounds": "sigmoid",
+    "addr_mode": "decoupled",
+    "seed": 2,
+    "steps": 600,
+    "lr": 0.003,
+    "batch": 64,
+    "T_train": 8
+  },
+  "parameter_count": 37,
+  "T8_eval": {
+    "acc": 1.0,
+    "exact_onehot": 1.0
+  },
+  "state_dict": {
+    "query": 2.2686798572540283,
+    "head_addr.weight": [
+      [
+        -1.4874919652938843,
+        1.9792345762252808,
+        0.6707971692085266,
+        0.20136110484600067
+      ],
+      [
+        -1.423570156097412,
+        2.2835261821746826,
+        0.8936553597450256,
+        0.0894257053732872
+      ]
+    ],
+    "head_addr.bias": [
+      0.289778470993042,
+      0.16443951427936554
+    ],
+    "head_gate.weight": [
+      [
+        -1.5216903686523438,
+        2.1386587619781494,
+        0.5276298522949219,
+        0.5241149663925171
+      ],
+      [
+        -1.698697566986084,
+        2.4196102619171143,
+        0.5486266016960144,
+        -0.19641998410224915
+      ]
+    ],
+    "head_gate.bias": [
+      -0.011905639432370663,
+      0.5159122347831726
+    ],
+    "head_cand.weight": [
+      [
+        0.7924627065658569,
+        -0.5976864695549011,
+        -1.183546781539917,
+        1.5428050756454468
+      ],
+      [
+        -1.6626473665237427,
+        1.0123716592788696,
+        1.2609899044036865,
+        -1.3700734376907349
+      ]
+    ],
+    "head_cand.bias": [
+      0.11576898396015167,
+      -0.6009829044342041
+    ],
+    "out.weight": [
+      [
+        0.2829468250274658,
+        -1.2415164709091187
+      ],
+      [
+        -0.7503841519355774,
+        1.2478809356689453
+      ]
+    ],
+    "out.bias": [
+      0.22268427908420563,
+      -0.5068235397338867
+    ]
+  },
+  "four_transitions": [
+    {
+      "q": 0,
+      "token": 0,
+      "target": 0,
+      "raw_pre_projection": [
+        0.944379,
+        0.036957
+      ],
+      "state_after": [
+        1.0,
+        0.0
+      ],
+      "state_argmax": 0,
+      "state_exact_onehot_max_err": 0.0,
+      "logits": [
+        0.48949,
+        -1.236049
+      ],
+      "pred": 0,
+      "ok": true
+    },
+    {
+      "q": 0,
+      "token": 1,
+      "target": 1,
+      "raw_pre_projection": [
+        0.257403,
+        0.784998
+      ],
+      "state_after": [
+        0.0,
+        1.0
+      ],
+      "state_argmax": 1,
+      "state_exact_onehot_max_err": 0.0,
+      "logits": [
+        -1.002691,
+        0.719899
+      ],
+      "pred": 1,
+      "ok": true
+    },
+    {
+      "q": 1,
+      "token": 0,
+      "target": 1,
+      "raw_pre_projection": [
+        0.066394,
+        0.953012
+      ],
+      "state_after": [
+        0.0,
+        1.0
+      ],
+      "state_argmax": 1,
+      "state_exact_onehot_max_err": 0.0,
+      "logits": [
+        -1.002691,
+        0.719899
+      ],
+      "pred": 1,
+      "ok": true
+    },
+    {
+      "q": 1,
+      "token": 1,
+      "target": 0,
+      "raw_pre_projection": [
+        0.635248,
+        0.374979
+      ],
+      "state_after": [
+        1.0,
+        0.0
+      ],
+      "state_argmax": 0,
+      "state_exact_onehot_max_err": 0.0,
+      "logits": [
+        0.48949,
+        -1.236049
+      ],
+      "pred": 0,
+      "ok": true
+    }
+  ],
+  "four_transitions_all_ok": true,
+  "exhaustive_T1_to_8": {
+    "positions": 3586,
+    "wrong": 0
+  },
+  "certificate_statement": "forward step with force_onehot emits exact e_{argmax(raw)}; all four (q,token) transitions verified to e_{q xor token} with correct logits; by induction on sequence length every sequence from q=0 is correct. straight-through only affects backward gradients; hard projection changes forward state machine."
+}
