@@ -1,0 +1,17 @@
+<workspace>/ledgered-verify/venv/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+[budget-scan] plan=lr pid_note=budget
+  settings: steps=1200 per_register decoupled sigmoid force_onehot read_st
+  linear+onehot seed=0 lr=0.001: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6932 solved=False elapsed=3.6s
+  linear+onehot seed=0 lr=0.01: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6810 solved=False elapsed=2.9s
+  linear+onehot seed=1 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6932 solved=False elapsed=2.9s
+  linear+onehot seed=1 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6925 solved=False elapsed=2.9s
+  linear+onehot seed=2 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6930 solved=False elapsed=2.8s
+  linear+onehot seed=2 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6933 solved=False elapsed=2.9s
+  mlp+onehot seed=0 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6931 solved=False elapsed=3.8s
+  mlp+onehot seed=0 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6933 solved=False elapsed=3.8s
+  mlp+onehot seed=1 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6932 solved=False elapsed=3.8s
+  mlp+onehot seed=1 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6926 solved=False elapsed=3.8s
+  mlp+onehot seed=2 lr=0.001: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6930 solved=False elapsed=3.9s
+  mlp+onehot seed=2 lr=0.01: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6932 solved=False elapsed=3.8s
+[budget-scan] done in 41.0s

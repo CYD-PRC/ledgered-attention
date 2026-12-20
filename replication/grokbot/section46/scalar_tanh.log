@@ -1,0 +1,13 @@
+<workspace>/ledgered-verify/venv/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+[scalar-pm1] state=scalar ±1, fixed readout [s,-s], cand_bounds=tanh seeds=[0, 1, 2, 3, 4] steps=600 T_train=8 lr=0.003
+  seed 0: loss=0.1269 T=8:acc=1.000,plus=0.500 T=16:acc=1.000,plus=0.502 T=32:acc=1.000,plus=0.501 T=64:acc=1.000,plus=0.502
+  seed 1: loss=0.1269 T=8:acc=1.000,plus=0.500 T=16:acc=1.000,plus=0.502 T=32:acc=1.000,plus=0.501 T=64:acc=1.000,plus=0.502
+  seed 2: loss=0.1269 T=8:acc=1.000,plus=0.500 T=16:acc=1.000,plus=0.502 T=32:acc=1.000,plus=0.501 T=64:acc=1.000,plus=0.502
+  seed 3: loss=0.1269 T=8:acc=1.000,plus=0.500 T=16:acc=1.000,plus=0.502 T=32:acc=1.000,plus=0.501 T=64:acc=1.000,plus=0.502
+  seed 4: loss=0.1269 T=8:acc=1.000,plus=0.500 T=16:acc=1.000,plus=0.502 T=32:acc=1.000,plus=0.501 T=64:acc=1.000,plus=0.502
+  --- summary ---
+  T=  8: mean_acc=1.000 solved(acc>=0.999)=5/5 vals=[1.0, 1.0, 1.0, 1.0, 1.0]
+  T= 16: mean_acc=1.000 solved(acc>=0.999)=5/5 vals=[1.0, 1.0, 1.0, 1.0, 1.0]
+  T= 32: mean_acc=1.000 solved(acc>=0.999)=5/5 vals=[1.0, 1.0, 1.0, 1.0, 1.0]
+  T= 64: mean_acc=1.000 solved(acc>=0.999)=5/5 vals=[1.0, 1.0, 1.0, 1.0, 1.0]

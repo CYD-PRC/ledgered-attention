@@ -1,0 +1,12 @@
+<workspace>/ledgered-verify/venv/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+[onehot-probe] controller=mlp mode=per_register read=dense force_onehot=True read_st=True cand_bounds=sigmoid simplex_proj=none addr_mode=decoupled steps=600 T_train=8 params=101
+  step 150: loss=0.6890 acc=0.524 exact=0.476 max=1.000 sum_err=0.000 addr_max=0.852
+  step 300: loss=0.6884 acc=0.551 exact=0.449 max=1.000 sum_err=0.000 addr_max=0.933
+  step 450: loss=0.6786 acc=0.551 exact=0.449 max=1.000 sum_err=0.000 addr_max=0.936
+  step 600: loss=0.6855 acc=0.551 exact=0.449 max=1.000 sum_err=0.000 addr_max=0.932
+  --- final evaluation ---
+  T=  8: acc=0.551 exact_onehot=0.449 (q0=0.452, q1=0.446) state1_frac=0.496 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.887, 0.932] addr_max=0.932 onehot_frac=0.000
+  T= 16: acc=0.530 exact_onehot=0.470 (q0=0.476, q1=0.464) state1_frac=0.494 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.889, 0.933] addr_max=0.933 onehot_frac=0.000
+  T= 32: acc=0.519 exact_onehot=0.481 (q0=0.491, q1=0.471) state1_frac=0.490 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.89, 0.934] addr_max=0.934 onehot_frac=0.000
+  T= 64: acc=0.509 exact_onehot=0.491 (q0=0.499, q1=0.483) state1_frac=0.492 mean_max=1.000 sum_err=0.000 write_addr_mean=[0.891, 0.934] addr_max=0.934 onehot_frac=0.000

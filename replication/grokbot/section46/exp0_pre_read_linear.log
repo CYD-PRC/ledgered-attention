@@ -1,0 +1,12 @@
+<workspace>/ledgered-verify/venv/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+[exp0] task=toggle write_input=pre_read write_controller=linear norm=layernorm cand_bounds=tanh layers=1 registers=1 d=16 steps=400 T_train=8 seed=0 params=4211
+  step 100: loss=0.5019  T=8 acc=0.657
+  step 200: loss=0.4481  T=8 acc=0.778
+  step 300: loss=0.4321  T=8 acc=0.611
+  step 400: loss=0.2967  T=8 acc=0.864
+  --- final evaluation ---
+  T=   8: token acc=0.864  last-position acc=0.641
+  T=  16: token acc=0.680  last-position acc=0.488
+  T=  32: token acc=0.589  last-position acc=0.551
+  T=  64: token acc=0.544  last-position acc=0.508

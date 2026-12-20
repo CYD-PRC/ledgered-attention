@@ -1,0 +1,22 @@
+<workspace>/ledgered-verify/venv/lib/python3.13/site-packages/torch/_subclasses/functional_tensor.py:376: UserWarning: Failed to initialize NumPy: No module named 'numpy' (Triggered internally at /__w/pytorch/pytorch/torch/csrc/utils/tensor_numpy.cpp:82.)
+  cpu = _conversion_method_template(device=torch.device("cpu"))
+[budget-scan] plan=long pid_note=budget
+  settings: steps=2000 lr=0.003 per_register decoupled sigmoid force_onehot read_st
+  linear+onehot seed=0: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6892 solved=False elapsed=5.5s
+  linear+onehot seed=1: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6933 solved=False elapsed=4.8s
+  linear+onehot seed=2: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6934 solved=False elapsed=4.9s
+  linear+onehot seed=3: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6930 solved=False elapsed=4.8s
+  linear+onehot seed=4: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6931 solved=False elapsed=5.0s
+  summary linear+onehot: rescued 0/5 (previously failed seeds)
+  linear+dense seed=0: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6888 solved=False elapsed=6.1s
+  linear+dense seed=1: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6919 solved=False elapsed=5.7s
+  linear+dense seed=3: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6837 solved=False elapsed=5.7s
+  summary linear+dense: rescued 0/3 (previously failed seeds)
+  mlp+dense seed=0: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6893 solved=False elapsed=7.2s
+  mlp+dense seed=1: T=8 acc=0.551 exact=0.449 T=64 acc=0.509 exact=0.491 loss=0.6920 solved=False elapsed=7.3s
+  summary mlp+dense: rescued 0/2 (previously failed seeds)
+  mlp+onehot seed=0: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6933 solved=False elapsed=6.6s
+  mlp+onehot seed=1: T=8 acc=0.483 exact=0.483 T=64 acc=0.501 exact=0.501 loss=0.6933 solved=False elapsed=6.5s
+  mlp+onehot seed=2: T=8 acc=0.517 exact=0.483 T=64 acc=0.499 exact=0.501 loss=0.6934 solved=False elapsed=6.5s
+  summary mlp+onehot: rescued 0/3 (previously failed seeds)
+[budget-scan] done in 76.7s

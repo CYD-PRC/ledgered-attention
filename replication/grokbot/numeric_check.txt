@@ -1,0 +1,13 @@
+== 0. 标量账本数值见证 ==
+  [PASS] defect(effScalar) : 5 == 5
+  [PASS] wedge(q,k) + wedge(c,b)/(1-d): 5 == 5
+== 1. 标量楔积定律（random, 500 例）==
+  [PASS] 500/500
+== 2. 两寄存器账本楔积定律（random, 500 例）==
+  [PASS] 500/500
+== 3. 对账账本 no-go（random, 200 例）==
+  [PASS] 200/200
+== 4. 账本稳态方程（random, 200 例）==
+  [PASS] 200/200
+
+ALL NUMERIC CHECKS PASSED

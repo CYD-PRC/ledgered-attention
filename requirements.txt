@@ -1,0 +1,3 @@
+# Ledgered Attention 参照实现 / 实验（可选依赖）
+# 本机没有 torch：只做了 py_compile 语法检查 + 纯标准库 numeric_check.py 数值核对。
+torch>=2.2
