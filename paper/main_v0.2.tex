@@ -1,0 +1,597 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage[hidelinks,
+  pdftitle={Ledgered Attention: A Formalized Wedge-Product Law and an Exact Expressivity Boundary for Nonnegative Gated Writes},
+  pdfauthor={Miaosheng Wang},
+  pdfsubject={Ledgered attention, formal verification, expressivity, Lean 4},
+  pdfkeywords={ledgered attention, wedge product, expressivity, Lean 4, state tracking}
+]{hyperref}
+\usepackage{xurl}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\defect}{\operatorname{defect}}
+\newcommand{\skewop}{\operatorname{skew}}
+\newcommand{\wedgep}{\wedge}
+\newcommand{\onehot}{\mathbf{e}}
+\newcommand{\T}{^{\top}}
+
+\title{Ledgered Attention: A Formalized Wedge-Product Law and an Exact Expressivity Boundary for Nonnegative Gated Writes}
+\author{Miaosheng Wang\\[-0.2em]
+\small ORCID: 0009-0003-2767-2421}
+\date{Draft v0.2 --- December 20, 2026}
+
+\begin{document}
+\setlength{\emergencystretch}{2em}
+\maketitle
+
+\begin{abstract}
+Ledgered attention augments a causal attention layer with a small bank of dynamically readable and writable registers. This paper studies two complementary questions: when the linearized steady-state coupling of such a layer produces directional (non-reciprocal) state updates, and what expressivity limits arise when writes are restricted to nonnegative bounded gated replacements. First, for the linearized model $T=A+C(I-D)^{-1}B$, we prove a wedge-product law: in the scalar-ledger case $\defect(T)=\wedgep(q,k)+\wedgep(c,b)/(1-d)$; for reciprocal two-register read/write $C=B\T$, $\defect(T)=\det(B)(D_{12}-D_{21})/\det(I-D)$; and for symmetric $A$ and reciprocal $C=B\T$ in $n$ channels, $\skewop(A+B\T M B)=B\T M(D-D\T)M\T B$, where $M=(I-D)^{-1}$. The algebraic results are formalized in Lean~4 with Mathlib: 41 theorems, zero \texttt{sorry}, no custom axioms, a clean rebuild, and a 41/41 audit whose dependencies are only the three standard axioms, with exact-rational sanity checks. Second, we characterize a sharp expressivity barrier for forced one-hot gated writes. The linearized model cannot simulate a two-state toggle; a nonnegative one-step gated write cannot change the argmax of a one-hot state under $a\ge 0$, $\sum_k a_k=1$, $0<g_k<1$, $0\le c_k<1$, and in the shared-scalar setting, where $0<g<1$ and $0\le c\le 1$, the normalization $\sum_k a_k=1$ is unnecessary: $a_k\le 1$ suffices. We align the theorem with the full \texttt{LedgeredLayer} per-coordinate write, give an explicit \texttt{tanh} counterexample, and separate mathematical existence from optimization. Four-transition certificates on stored weights prove all-sequence correctness for two configurations of the forced one-hot probe, and an independent pure-Python verifier recomputes them without PyTorch. Positive constructions remain a construction sketch plus toy evidence, and we label every claim by its evidence level.
+\end{abstract}
+
+\section{Introduction}
+
+Static causal attention~\cite{vaswani2017} retains historical keys and values, but lacks a compact, explicitly writable recurrent state. A complementary design is to give each layer a small dynamic memory---a \emph{ledger}---that is read into the token representation and written back under a bounded, auditable update. The present paper analyzes a concrete version of this idea, \emph{ledgered attention}: a causal attention layer carrying $K$ registers, with read and write heads producing a gated replacement
+\begin{equation}
+r'_{k,d}=(1-a_k g_d)\,r_{k,d}+a_k g_d\,c_d .
+\label{eq:ledger-write}
+\end{equation}
+Here $a_k$ is a write-address weight, $g_d$ a gate, and $c_d$ a candidate value. The design has two motivations: explicit state tracking, and an update rule whose directionality can be audited algebraically.
+
+The technical story has two halves. The first half is about \emph{linearized coupling}. If the ledger's self-map is $D$, token-to-ledger write is $B$, ledger-to-token read is $C$, and the direct token-to-token path is $A$, eliminating the steady-state ledger gives the effective coupling
+\begin{equation}
+T=A+C(I-D)^{-1}B .
+\label{eq:schur}
+\end{equation}
+The antisymmetric part of a $2\times 2$ coupling is measured by $\defect(T)=T_{12}-T_{21}$. We prove that this quantity has a closed-form pricing: static attention contributes a query--key wedge product, while dynamic read/write contributes a candidate--write wedge product amplified by $(1-d)^{-1}$; in two and $n$ channels the directionality is controlled by the antisymmetric part of $D$ (when the read/write pair is reciprocal) and by the rank of the write map. These identities are the basis of a formal development in Lean~4/Mathlib.
+
+The second half is about \emph{expressivity limits}. A natural goal is to implement a finite-state machine with a single layer and a small number of registers. We show that several plausible versions of this goal are obstructed, while carefully distinguishing what is proved from what is only observed. First, a constant linear recurrence $s_t=D s_{t-1}+B x_t$ cannot simulate a two-state toggle at all, because the state must obey both $D(q_1-q_0)=q_1-q_0$ and $D(q_1-q_0)=-(q_1-q_0)$. Second, the reference single-layer implementation with pre-read writes and no position embedding cannot produce an exactly alternating output on a repeated token: static attention becomes constant, each register coordinate contracts to a fixed point, and the continuous output map therefore converges. Third, for a forced one-hot state and a nonnegative bounded gated write, an active coordinate strictly dominates every inactive coordinate after a single step; hence one-step flip is impossible. This barrier is formalized for per-register gates under the usual simplex normalization, and in a stronger shared-scalar form that does not require $\sum_k a_k=1$ at all. We then show how the theorem applies to the full layer when the candidate nonlinearity is \texttt{sigmoid}, whereas the default \texttt{tanh} lies outside the hypotheses and admits a concrete counterexample.
+
+The paper also makes the \emph{evidence structure} explicit. Some statements are Lean theorems; some are paper-level proofs with numerical corroboration; some are exact-rational or finite-refusal checks; some are training experiments on random seeds; and one positive construction (a two-layer MLP write controller) remains a sketch with toy support. The final boundary table separates these categories and lists the main open problem: multi-step dynamics of the unprojected full layer.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=1.6em]
+\item A wedge-product law for linearized ledgered attention in scalar, two-register, and $n$-channel form, including no-go corollaries for symmetric ledgers, singular write maps, and rank-one writes (\S\ref{sec:wedge}).
+\item A Lean~4/Mathlib formalization of 41 theorems covering the wedge law, the two-state linear toggle obstruction, and the nonnegative one-hot write barrier, with clean-build and axiom audits (\S\ref{sec:lean}, \S\ref{sec:expressivity}).
+\item A precise model-by-model expressivity boundary: linearized model, full single-layer reference model, forced one-hot probe, and scalar $\pm 1$ control (\S\ref{sec:expressivity}).
+\item Full-layer alignment of the shared-scalar barrier, an explicit \texttt{tanh} counterexample, and a separate treatment of the \texttt{sigmoid} variant (\S\ref{sec:alignment}).
+\item Finite certificates for two trained forced-one-hot solutions: four transitions on $\{0,1\}\times\{0,1\}$, exhaustive verification through $T=8$, and an independent pure-Python verifier that needs no PyTorch (\S\ref{sec:certificates}).
+\item A graded evidence table and an explicit account of what is \emph{not} proved: unprojected multi-step behavior, the \url{post_read}+MLP construction, and pure feed-forward transformer lower bounds (\S\ref{sec:evidence}).
+\end{enumerate}
+
+\section{The Ledgered Attention Model}
+\label{sec:model}
+
+\subsection{Layer equations}
+Let $x_t\in\R^d$ be the input representation at position $t$, and let $r_{t,k}\in\R^D$ denote register $k\in\{1,\dots,K\}$. A single layer performs:
+
+\begin{enumerate}[leftmargin=1.6em]
+\item \emph{Static causal attention.} With normalized input $h_t=\mathrm{LN}_1(x_t)$, queries, keys, and values are linear projections of $h_t$. For a single head,
+\[
+\alpha_{t,i}=\frac{\exp(\langle q_t,k_i\rangle/\sqrt{d_h})}{\sum_{j\le t}\exp(\langle q_t,k_j\rangle/\sqrt{d_h})},
+\qquad
+\mathrm{ctx}_t=\sum_{i\le t}\alpha_{t,i}v_i,
+\qquad
+x_t^{\mathrm{att}}=x_t+W_O\,\mathrm{ctx}_t .
+\]
+No positional embedding is assumed in the reference model.
+\item \emph{Register read.} A read query $rq_t=W_r h_t$ scores each register,
+\[
+\rho_{t,k}=\frac{\langle rq_t,r_{t,k}\rangle}{\sqrt{D}},\qquad
+p_t=\mathrm{softmax}(\rho_t),\qquad
+\mathrm{read}_t=\sum_{k=1}^K p_{t,k}r_{t,k},
+\]
+and the read vector is added to the token stream, $\tilde x_t=x_t^{\mathrm{att}}+\mathrm{read}_t$.
+\item \emph{Register write.} In the default \url{pre_read} mode the write heads see $z_t=h_t$; in the \url{post_read} mode they see $z_t=\mathrm{LN}_1(\tilde x_t)$. With linear heads,
+\[
+a_t=\mathrm{softmax}(W_a z_t),\qquad
+g_t=\sigma(W_g z_t),\qquad
+u_t=\tau(W_u z_t),
+\]
+where $\tau$ is \texttt{tanh} by default or \texttt{sigmoid} when the nonnegative candidate option is selected. Registers update coordinate-wise by Eq.~\eqref{eq:ledger-write}: for each $k,d$,
+\begin{equation}
+r_{t+1,k,d}=(1-a_{t,k}g_{t,d})\,r_{t,k,d}+a_{t,k}g_{t,d}\,u_{t,d}.
+\label{eq:full-write}
+\end{equation}
+\item \emph{Output block.} The updated token representation passes through a residual feed-forward block (LayerNorm, MLP, residual) and a linear output head.
+\end{enumerate}
+
+The model variants used in our analysis differ only in the write input (\url{pre_read} vs.\ \url{post_read}), the write controller (linear vs.\ a one-hidden-layer MLP), and the candidate activation. The forced one-hot probe used in \S\ref{sec:barrier} is a reduced model with $K$ scalar registers, states constrained to one-hot vectors, and an optional hard projection after each write.
+
+\subsection{Linearization and Schur complement}
+For an algebraic analysis of directionality, linearize the dynamic ledger around its operating point. Let $s_t\in\R^n$ be the ledger state, $x_t$ the input, and $y_t$ the output. A linear ledgered layer is
+\begin{equation}
+s_t = D s_{t-1} + B x_t,\qquad y_t=C s_t + A x_t,
+\label{eq:linear-ledger}
+\end{equation}
+where $A,C$ are $2\times 2$ couplings in the two-channel analysis, $B$ is the write map, and $D$ is the ledger self-map. At a steady state $s_t=s_{t-1}=s$, one has $(I-D)s=Bx$, hence
+\begin{equation}
+y = A x + C(I-D)^{-1}B x = T x,\qquad T:=A+C(I-D)^{-1}B.
+\label{eq:effective}
+\end{equation}
+We assume $I-D$ invertible whenever $(I-D)^{-1}$ appears. This is the only analytic premise needed in the scalar case, where it reads $1-d\neq 0$.
+
+\section{The Wedge-Product Law for Directional Coupling}
+\label{sec:wedge}
+
+\subsection{Scalar ledger}
+Let $u=(u_1,u_2)\in\R^2$ and define the planar wedge product
+\[
+\wedgep(u,v)=u_1v_2-u_2v_1 .
+\]
+For a $2\times 2$ coupling $T$ write $\defect(T)=T_{12}-T_{21}$; $\defect(T)=0$ iff $T$ is reciprocal (symmetric). The static attention coupling of query $q$ and key $k$ is $A_{ij}=q_i k_j$; its defect is $\wedgep(q,k)$. A single scalar register with write vector $b$, read vector $c$, and self-decay $d$ eliminates to
+\[
+L_{ij}=\frac{c_i b_j}{1-d},
+\]
+because $s=d s+\langle b,x\rangle$ gives $s=\langle b,x\rangle/(1-d)$ and $y=Cx$ adds $c\,s$.
+
+\begin{theorem}[Scalar wedge law]
+\label{thm:scalar-wedge}
+For $q,k,b,c\in\R^2$ and $d\in\R$ with $1-d\neq 0$, let $T=A(q,k)+L(b,c,d)$. Then
+\[
+\defect(T)=\wedgep(q,k)+\frac{\wedgep(c,b)}{1-d}.
+\]
+In particular, if $\wedgep(q,k)=0$ and $\wedgep(c,b)=0$, then $T$ is reciprocal.
+\end{theorem}
+
+The formula separates the two sources of directional update: the static attention path prices query--key misalignment, whereas the ledger path prices read--write misalignment, weighted by the inverse memory gap $1/(1-d)$. The denominator is not a technical artifact: at $d=1$, $1-d$ is singular. In the scalar ledger the steady-state equation reduces to $\langle b,x\rangle=0$, so the steady state is non-unique when that condition holds and absent otherwise.
+
+\subsection{Two-register ledger and no-go corollaries}
+Now let $A,B,C,D$ be $2\times 2$ matrices and set
+\[
+T=A+C(I-D)^{-1}B.
+\]
+When read and write are reciprocal ($C=B\T$), the ledger contribution is a congruence-like sandwich.
+
+\begin{theorem}[Two-register wedge law]
+\label{thm:two-register}
+Let $A,B,D$ be $2\times 2$ real matrices with $A=A\T$ and $\det(I-D)\neq 0$. Then
+\[
+\defect\!\left(A+B\T(I-D)^{-1}B\right)
+=\det(B)\,\frac{D_{12}-D_{21}}{\det(I-D)}.
+\]
+Consequently:
+\begin{enumerate}[leftmargin=1.6em]
+\item if $D_{12}=D_{21}$ (the ledger self-map is reciprocal), the effective coupling is reciprocal;
+\item if $\det B=0$, the ledger cannot contribute directionality, regardless of the asymmetry of $D$;
+\item if the effective coupling is non-reciprocal, then necessarily $D_{12}\neq D_{21}$ and $\det B\neq 0$.
+\end{enumerate}
+\end{theorem}
+
+The determinant factor is the two-dimensional shadow of a general rank condition: a direction-reversing loop needs both a non-symmetric ledger map and a full-rank write/read channel. The corresponding Lean theorem is \url{effFull_defect_of_transpose}, together with the no-go theorems \url{effFull_reciprocal_of_symmetric_ledger}, \url{effFull_reciprocal_of_detC_zero}, and the contrapositive \url{effFull_nonrecip_imp}.
+
+\subsection{\texorpdfstring{$n$-channel}{n-channel} generalization}
+For $n$ channels, define the skew defect $\skewop(T)=T-T\T$. Suppose $A=A\T$, $M$ is a two-sided inverse of $I-D$, and $T=A+B\T M B$.
+
+\begin{theorem}[\texorpdfstring{$n$-channel}{n-channel} skew law]
+\label{thm:nchannel}
+Under the hypotheses above,
+\[
+\skewop(A+B\T M B)=B\T M\,(D-D\T)\,M\T B .
+\]
+In particular, if $D=D\T$, then $T$ is symmetric; and if $B$ has rank at most one (an outer product), then $B\T M(D-D\T)M\T B=0$ for every invertible $I-D$, so $T$ is symmetric.
+\end{theorem}
+
+The rank-one statement is the algebraic core of the ``rank-one write obstruction'': the antisymmetric part of $D$ can only be observed through the image of $B$, and a rank-one image cannot carry both independent directions of a two-dimensional skew matrix. The two-dimensional identity behind the determinant factor is the sandwich formula $X\T\,\skewop_2(s)\,X=\det(X)\,\skewop_2(s)$ for $X\in\R^{2\times2}$, formalized as \url{sandwich_skew2} and \url{outer_sandwich_eq}. When $C\neq B\T$, the general $n$-channel defect decomposition is not covered by Theorem~\ref{thm:nchannel} and remains open.
+
+\subsection{Interpretation and design consequences}
+The theorem yields a short architectural checklist for any layer that intends to produce non-reciprocal effective coupling:
+\begin{enumerate}[leftmargin=1.6em]
+\item static attention contributes $\wedgep(q,k)$, so non-reciprocity of the static path requires non-parallel query/key channels;
+\item the ledger path contributes $\wedgep(c,b)/(1-d)$, so read and write directions must be misaligned;
+\item for a matrix ledger with reciprocal read/write, the self-map $D$ must be non-symmetric in the basis seen by $B$, and $B$ must have rank at least two (in the two-channel case, $\det B\neq0$).
+\end{enumerate}
+These are statements about the linearized steady state, not about a trained deep network; they identify which parameter blocks can and cannot source a directional loop.
+
+\subsection{Lean formalization and audit}
+\label{sec:lean}
+The algebraic development is formalized in Lean~4 (toolchain \url{leanprover/lean4:v4.34.1}) with Mathlib v4.34.1 (revision \texttt{d13f23b723b8a846827a245b89c10fc7d3f11612}). The development consists of nine \texttt{.lean} files and 41 theorems, distributed as follows.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+Module & Content & Theorems \\
+\midrule
+\texttt{Basic}/\texttt{Attention} & coupling definitions, defect, wedge, static attention & 6 \\
+\texttt{Ledger} & scalar ledger, wedge law, witnesses & 11 \\
+\texttt{MatrixLedger} & two-register Schur complement and no-go results & 11 \\
+\texttt{NChannel} & $n$-channel skew law and rank-one no-go & 8 \\
+\texttt{Expressivity} & linear toggle and nonnegative one-hot write barriers & 5 \\
+\midrule
+Total & & 41 \\
+\bottomrule
+\end{tabular}
+\caption{Theorem distribution in the Lean development. Counts include core identities, no-go corollaries, helper lemmas, and numerical witness theorems.}
+\label{tab:lean-counts}
+\end{table}
+
+The verification record is:
+\begin{itemize}[leftmargin=1.6em]
+\item clean rebuild completed in 49.1\,s over 1266 jobs (\url{experiments/logs/verify_clean_41.log});
+\item source scan reports zero \texttt{sorry} and no custom \texttt{axiom} or \texttt{opaque} declarations;
+\item \texttt{\#print axioms} over all 41 theorems depends only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}; the audit output is \url{scripts/audit_output.txt};
+\item a separate exact-rational script (\url{reference/numeric_check.py}) checks rational instances of the scalar and two-register identities. It prints 500/500, 500/500, 200/200, and 200/200, but in the first and fourth groups it skips samples with $d=1$, so those two groups actually check 465 and 180 instances; the second and third groups count successful instances and do check 500 and 200. A separate script (\url{experiments/expressivity_counterexamples.py}) exhausts 625 matrices for the linear toggle obstruction with zero counterexamples;
+\item kernel replay by \texttt{leanchecker} was not completed in the recorded environment. We report this as an unfinished verification step rather than claiming a full kernel replay.
+\end{itemize}
+
+The theorem statements do not depend on any unproved ``capacity bound'' definition; the definition \texttt{LedgerWriteCapBound} in \texttt{Conjectures.lean} is not referenced by the proved results.
+
+\section{Expressivity Boundary of Gated Ledger Writes}
+\label{sec:expressivity}
+
+We now pass from steady-state coupling to the expressivity of one-layer ledgered models on a minimal state-tracking task. The task is the two-state \emph{toggle}: input alphabet $\{0,1\}$, state set $\{q_0,q_1\}$, symbol $0$ leaves the state unchanged, and symbol $1$ swaps $q_0\leftrightarrow q_1$.
+
+\subsection{Model ladder and evidence conventions}
+We distinguish four models, because claims that hold for one do not automatically hold for another.
+\begin{description}[leftmargin=1.3em,style=nextline]
+\item[L1 (linearized).] $s_t=D s_{t-1}+B x_t$ with constant $D,B$ (\S\ref{sec:model}).
+\item[L2a (reference single layer, \url{pre_read}).] Full \texttt{LedgeredLayer} with static causal attention, registers, residual/MLP/output head; write heads see $h_t$ before register read; linear or MLP write controller.
+\item[L2b (post-read single layer).] Same layer, but write heads see the post-read representation $\mathrm{LN}_1(\tilde x_t)$.
+\item[L3 (post-read + MLP write controller).] L2b with a one-hidden-layer MLP write controller and a single-register scalar/vector state encoding. This is a proposed positive construction, not an implemented theorem.
+\end{description}
+In addition we use a \emph{forced one-hot probe}: a reduced $K$-register scalar model in which the state is represented by $\onehot_q$, the forward pass projects the post-write state to the hard one-hot vector $\onehot_{\arg\max}$, and straight-through gradients are used in the backward pass. Hard projection changes the forward state machine; straight-through is only a backward approximation, not a claim that the forward dynamics is unchanged.
+
+\subsection{The linearized model cannot simulate toggle}
+\begin{proposition}[Linear toggle obstruction]
+\label{prop:linear-toggle}
+Let $n\ge1$, $D\in\R^{n\times n}$, $b_0,b_1,q_0,q_1\in\R^n$. There is no choice satisfying
+\[
+Dq_0+b_0=q_0,\quad Dq_1+b_0=q_1,\quad Dq_0+b_1=q_1,\quad Dq_1+b_1=q_0
+\]
+with $q_0\neq q_1$.
+\end{proposition}
+\begin{proof}
+Subtracting the first two equations gives $D(q_1-q_0)=q_1-q_0$. Subtracting the last two gives $D(q_1-q_0)=q_0-q_1=-(q_1-q_0)$. Hence $2(q_1-q_0)=0$, so $q_0=q_1$, a contradiction.
+\end{proof}
+
+The Lean statements are \url{linear_toggle_impossible} and the encoding-form variant \url{linear_toggle_no_encoding}. The scope is exact: the proposition rules out a linear recurrence realizing a state-dependent permutation of two distinct states. It does not deny linear models the ability to count, accumulate, or compute other linear functions.
+
+\subsection{The default single-layer reference model cannot exactly toggle}
+\label{sec:l2a}
+For the full L2a layer, a short convergence argument closes the gap between the dynamic register channel and the complete forward pass.
+
+\begin{lemma}[Static attention is constant on a repeated token]
+\label{lem:static-attn}
+Assume no positional embedding is added. If the same token embedding $e$ is repeated at all positions, then for every $t$ the pre-softmax attention scores are equal across all causal positions, the attention weights are uniform, and the attention context $\mathrm{ctx}_t$ is a constant vector independent of $t$.
+\end{lemma}
+\begin{proof}
+With fixed input $e$, $h_t=\mathrm{LN}_1(e)$ is constant, so $q_t=q$, $k_t=k$, and $v_t=v$ are constant. For $i\le t$, $\langle q_t,k_i\rangle=\langle q,k\rangle$ is independent of $i$, so the causal softmax weights are $1/(t+1)$. Therefore $\mathrm{ctx}_t=\frac1{t+1}\sum_{i=1}^t v=v$.
+\end{proof}
+
+\begin{proposition}[L2a convergence]
+\label{prop:l2a}
+Consider L2a with candidate activation either \texttt{tanh} or \texttt{sigmoid}, softmax write address $a\in(0,1)^K$ with $\sum_k a_k=1$, sigmoid gate $g\in(0,1)^D$, and a repeated token as in Lemma~\ref{lem:static-attn}. Then the full forward output sequence converges as $t\to\infty$; in particular it cannot realize an exact toggle whose two state outputs remain separated in the limit.
+\end{proposition}
+\begin{proof}[Proof sketch]
+The attention context is constant by Lemma~\ref{lem:static-attn}, so $x_t^{\mathrm{att}}$ and $h_t=\mathrm{LN}_1(x_t)$ are constant. In \url{pre_read} mode, the write parameters $a_k,g_d,c_d$ are constant in $t$ because they depend only on $h_t$. Each coordinate of Eq.~\eqref{eq:full-write} is an affine contraction
+\[
+r_{t+1,k,d}=(1-w_{k,d})r_{t,k,d}+w_{k,d}c_{k,d},
+\qquad w_{k,d}=a_k g_d\in(0,1),
+\]
+whose unique fixed point is $c_{k,d}$ and whose contraction factor is $1-w_{k,d}\in(0,1)$. Hence all registers converge. The read weights $p_t=\mathrm{softmax}(\langle W_r h_t,r_{t,k}\rangle/\sqrt D)$ are continuous functions of the converging registers, so $p_t$ converges; hence $\mathrm{read}_t$ converges. The residual MLP, LayerNorm, and linear output head are continuous, so the output logits converge.
+\end{proof}
+
+This proposition proves convergence of the full \emph{forward output}, not merely of the internal register channel. Two boundaries matter. First, if a binary decision boundary is asymptotically approached, the \emph{argmax} of logits could in principle alternate while the logit vectors converge; Proposition~\ref{prop:l2a} excludes exact alternation of the continuous output, not every possible asymptotic near-boundary decision pattern. Second, the argument uses the \url{pre_read} write input and one layer; \url{post_read} and multi-layer stacks are not covered. Numerically, on a repeated token, 80 steps give zero sign flips in coordinate increments, the maximum increment decreases from $9.03\times10^{-2}$ to $1.71\times10^{-3}$, and the measured contraction ratios lie in $[0.788,0.981]\subset(0,1)$.
+
+\subsection{The nonnegative one-hot write barrier}
+\label{sec:barrier}
+Let $\onehot_q\in\R^n$ be the one-hot vector with $(\onehot_q)_q=1$ and $(\onehot_q)_k=0$ for $k\neq q$. Given address vector $a$, gate $g$, and candidate $c$, define the gated write
+\[
+\mathrm{GW}(a,g,c;s)_k=(1-a_k g_k)s_k+a_k g_k c_k .
+\]
+\paragraph{Per-register form.}
+\begin{theorem}[Nonnegative write preserves one-hot argmax]
+\label{thm:per-register}
+Let $a,g,c\in\R^n$, $q\in\{1,\dots,n\}$, and assume
+\[
+a_k\ge0,\quad \sum_{k=1}^n a_k=1,\quad 0<g_k<1,\quad 0\le c_k<1\quad\text{for all }k.
+\]
+Then for every $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k<\mathrm{GW}(a,g,c;\onehot_q)_q.
+\]
+In particular, no one-step write can move the argmax from $q$ to any $q'\neq q$.
+\end{theorem}
+\begin{proof}
+For $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k=a_k g_k c_k,
+\]
+while
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_q=(1-a_q g_q)+a_q g_q c_q
+\ge 1-a_q g_q\ge 1-a_q .
+\]
+Since $a_k\ge0$ and $\sum_i a_i=1$, we have $a_k\le 1-a_q$. If $a_k=0$, the claim follows from the lower bound $1-a_q\ge a_k=0$ and strict positivity of the active coordinate. If $a_k>0$, then $g_k c_k<1$ and hence $a_k g_k c_k<a_k\le 1-a_q\le \mathrm{GW}(\onehot_q)_q$.
+\end{proof}
+
+\paragraph{Shared-scalar form without normalization.}
+In the full layer, the gate and candidate are shared across registers for each coordinate. In that setting the simplex condition can be dropped.
+
+\begin{theorem}[Shared-scalar barrier without $\sum a=1$]
+\label{thm:shared}
+Let $a\in\R^n$ and $g,c\in\R$ satisfy
+\[
+a_k\le 1\quad\text{for all }k,\qquad 0<g<1,\qquad 0\le c\le 1 .
+\]
+For every $q$ and every $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k<\mathrm{GW}(a,g,c;\onehot_q)_q.
+\]
+No lower bound $a_k\ge0$ and no normalization $\sum_k a_k=1$ are needed.
+\end{theorem}
+\begin{proof}
+The left-hand side is $a_k g c\le g c$. The diagonal entry is
+\[
+1-a_q g(1-c)\ge 1-g(1-c).
+\]
+Since $g c<1-g(1-c)$ is equivalent to $g<1$, the desired strict inequality follows.
+\end{proof}
+
+The Lean theorems are \url{onehot_nonneg_write_preserves_argmax}, \url{onehot_nonneg_flip_impossible}, and \url{onehot_shared_scalar_no_sum_no_flip}. Notice that the shared-scalar statement is not merely a corollary of the simplex theorem: it identifies a different mechanism, namely the shared gate/candidate together with the address upper bound $a_k\le1$.
+
+\paragraph{What happens over multiple steps.}
+The distinction between models matters here. In the \emph{forced one-hot probe}, the hard projection rebuilds the one-hot premise $\onehot_q$ after every step, so Theorem~\ref{thm:per-register} (or Theorem~\ref{thm:shared}) applies inductively: if the state is $\onehot_q$ before a step, it remains $\onehot_q$ after the step, for every input symbol and every sequence length. In the \emph{unprojected full layer} with \texttt{sigmoid} candidates, the written state is generally soft (for example, $[1,0]$ is sent to approximately $[0.775,0.225]$), so the premise ``state is exactly one-hot'' is no longer available at the next step. The single-step theorem therefore does not directly iterate for the full layer; its multi-step soft-state evolution is an open problem.
+
+\subsection{Alignment with the full \texttt{LedgeredLayer} and the \texttt{tanh} counterexample}
+\label{sec:alignment}
+The full layer's write update, Eq.~\eqref{eq:full-write}, has the same per-coordinate form as Eq.~\eqref{eq:ledger-write}: for fixed coordinate $d$, the gate $g_d$ and candidate $c_d$ are shared across registers, while the address $a_k$ varies across registers. A direct alignment script (\url{experiments/align_full_layer.py}) compares the implemented update with the shared-scalar formula on the actual layer: the maximum discrepancy is $5.96\times10^{-8}$, confirming the correspondence at floating-point precision.
+
+When the candidate activation is \texttt{sigmoid}, $c_d\in(0,1)$ and $g_d\in(0,1)$; since softmax satisfies $a_k\in(0,1)$, Theorem~\ref{thm:shared} applies coordinate-wise to the one-hot slice of the state. In 200 randomized full-layer trials with \texttt{cand\_bounds="sigmoid"}, the argmax changed in 0/200 trials; exact one-hot preservation, by contrast, held in 0/200 trials because the write is soft (e.g., $[1,0]\mapsto[0.775,0.225]$). This is exactly the distinction between ``argmax non-retreat'' and ``exact one-hot preservation.''
+
+The default \texttt{tanh} candidate lies outside the theorem: $c_d$ can be negative. A real full-layer counterexample is
+\[
+a\approx[0.9999999,\,10^{-7}],\quad g=0.952574,\quad c=-0.995055,
+\]
+acting on the two-register, two-coordinate state
+\[
+\begin{pmatrix}1&1\\0&0\end{pmatrix}
+\longmapsto
+\begin{pmatrix}-0.9004&-0.9004\\-9.5\times10^{-8}&-9.5\times10^{-8}\end{pmatrix},
+\]
+whose per-coordinate argmax changes from register $0$ to register $1$ in both coordinates. Thus the \texttt{tanh} model can bypass the one-step barrier through a negative candidate value. We keep \texttt{tanh} as the library default for backward compatibility with the reported baselines, and expose the \texttt{sigmoid} option explicitly via \texttt{--cand\_bounds\ sigmoid}.
+
+\subsection{Experiments on decoupled addresses, scalar control, and optimization budget}
+\label{sec:experiments}
+
+\paragraph{Forced one-hot probes.}
+In the first probe, states are evaluated with a one-hot success criterion; the probe uses $K=2$ scalar registers, $T_{\mathrm{train}}=8$, and 600 training steps. The criterion is $\arg\max(s)=\text{target}$, $\max(s)\ge0.95$, and $|\sum_k s_k-1|\le0.05$. With the nonnegative \texttt{sigmoid} candidate and a hard one-hot projection, all 8/8 tested configurations with a simplex write address collapse to the constant state $q_0$; increasing training to 3000 steps does not rescue the MLP or per-register variants.
+
+Decoupling the write address from the shared scalar architecture changes the picture only partially. With \texttt{--addr\_mode\ decoupled} and \texttt{--cand\_bounds\ sigmoid} under a forced one-hot write, the shared-scalar variants still collapse in 4/4 configurations at 600 steps (and at 3000 steps). With per-register addresses, success rates across five seeds are:
+\begin{itemize}[leftmargin=1.6em]
+\item linear + dense read: $2/5$ (seeds 2 and 4);
+\item linear + one-hot read: $0/5$;
+\item MLP + dense read: $3/5$ (seeds 2, 3, 4);
+\item MLP + one-hot read: $2/5$ (seeds 3 and 4).
+\end{itemize}
+Successful seeds also reach task accuracy $1.000$ at $T=64$. Diagnostics on representative successful runs show that the flip step can rely on a negative raw logit or on a strongly separated address: for linear+dense seed~2, the flip step has raw $[0.2574,0.7850]$ and write address $[0.9495,0.9655]$; for the MLP seed~2 run, raw $[0.0021,0.9974]$ and address $[1.0,1.0]$. The pre-projection raw states need not be exactly one-hot even when the one-hot readout is forced.
+
+\paragraph{Additional optimization budget does not rescue the failing seeds.}
+Starting from failing seeds in the per-register decoupled \texttt{sigmoid} probe, increasing training to 2000 steps rescues $0/13$ seeds, and changing the learning rate to $10^{-3}$ or $10^{-2}$ for 1200 steps rescues $0/12$ seeds. The failing seeds remain at loss $0.68$--$0.69$, close to the random-guess value $\log 2$. This does not prove that no solution exists; combined with the successful seeds, it shifts the explanation from ``not enough optimization steps'' toward a basin-of-attraction or landscape effect.
+
+\paragraph{Scalar $\pm1$ control.}
+To isolate the direction of the nonnegative gate without a vector state, we use a single scalar state $s$ with a fixed readout whose logits are $[s,-s]$, so the target is encoded by sign. With five seeds and 600 steps:
+\begin{itemize}[leftmargin=1.6em]
+\item \texttt{tanh}: 5/5 seeds reach accuracy $1.000$ at $T=8,16,32,64$; the final loss $0.1269$ matches the fixed-margin lower bound $\log(1+e^{-2})$ for margin $1$, indicating that failure to improve is not a training-budget artifact;
+\item \texttt{sigmoid}: 5/5 seeds remain locked at $s=+1$, with accuracy near $0.50$. Indeed, at $s=+1$, the raw update is $1-g(1-c)>1-g>0$, so $+1$ is an absorbing boundary and one step cannot cross to the negative side.
+\end{itemize}
+This scalar control confirms the direction of the barrier on the smallest possible domain.
+
+\paragraph{Preliminary toy evidence for the positive direction.}
+We record, without turning it into a theorem, the toy toggle experiment used to motivate L2b/L3: one layer, one register, $d_{\mathrm{model}}=16$, 2 heads, 400 steps, batch 64, $T_{\mathrm{train}}=8$, AdamW with learning rate $2\times10^{-3}$. At $T=8/16/32/64$, \url{pre_read+linear} obtains $0.864/0.682/0.590/0.544$ and \url{pre_read+mlp} obtains $0.799/0.657/0.579/0.540$; \url{post_read+linear} obtains $1.000/0.995/0.830/0.662$, while \url{post_read+mlp} obtains $1.000$ at all tested lengths and remains $1.000$ at $T=256$. The \url{post_read+linear} result also shows why the earlier strong claim ``a linear head still cannot'' had to be withdrawn: it fits the training length in this toy, even though it degrades under extrapolation. The \url{post_read+mlp} curve is supporting evidence for the L3 construction direction, not a finite-$T$ approximation theorem: the LayerNorm treatment, the GELU interpolation error, the error recursion, and a row-by-row weight construction are not closed.
+
+\subsection{Finite certificates for two forced-one-hot solutions}
+\label{sec:certificates}
+Random-seed accuracy on a test distribution is not a proof that a controller implements the intended automaton on all sequences. For the forced one-hot probe, however, all-sequence correctness reduces to four local transitions. If the hard-projected next state is $\onehot_{\arg\max\,\mathrm{raw}(q,t)}$ and
+\[
+\arg\max\,\mathrm{raw}(q,t)=\delta(q,t)\qquad\text{for all }(q,t)\in\{0,1\}^2,
+\]
+then induction on the input word immediately gives $\onehot_{\delta^*(q_0,w)}$ for every word $w$.
+
+Two trained configurations are stored as JSON weight certificates and verified by \url{experiments/transition_certificate.py}:
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Configuration & Params & Four transitions & $T=1..8$ positions & Errors \\
+\midrule
+\texttt{linear+shared}, \texttt{tanh}, seed 0 & 27 & 4/4 & 3586 & 0 \\
+\texttt{linear+per-register}, decoupled, \texttt{sigmoid}, seed 2 & 37 & 4/4 & 3586 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Finite certificates for forced one-hot toggle controllers. Both use dense read, softmax/decoupled address, 600 training steps, and a hard one-hot forward projection. The four transitions are $(q,t)$ for $q,t\in\{0,1\}$; the exhaustive check covers all sequences through length 8.}
+\label{tab:certificates}
+\end{table}
+
+The first certificate uses a \texttt{tanh} candidate and a shared scalar mode; its raw logits at the flip step include $[-0.8115,-0.0647]$, illustrating the sign route around the nonnegative barrier. The second uses a decoupled per-register address with \texttt{sigmoid}; its flip-step raw logits are $[0.2574,0.7850]$. The checker also adds a pure-standard-library verification mode, \texttt{--verify-json}, which does not import PyTorch and does not retrain. Running it under \texttt{python -S} (site-packages disabled) reproduces both certificates with 4/4 transitions, zero errors over 3586 positions, the parameter counts 27 and 37, and maximum deviations $4.79\times10^{-7}$ and $4.36\times10^{-7}$ from the stored records. The certificates establish all-sequence correctness for these two concrete weight configurations only; they are not a claim about every seed or every architecture.
+
+\subsection{Summary of the expressivity boundary}
+\label{sec:boundary-table}
+Tables~\ref{tab:formal-boundary} and~\ref{tab:numerical-boundary} collect the complete picture, separating formalized/analytic results from numerical experiments.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.35\linewidth}p{0.30\linewidth}@{}}
+\toprule
+Setting & Conclusion & Evidence \\
+\midrule
+Linearized $s_t=Ds_{t-1}+Bx_t$ & cannot simulate 2-state toggle & Lean: linear toggle obstruction; exact rational exhaustion of 625 matrices \\
+Static + scalar ledger (linearized steady state) & $\defect(T)=\wedgep(q,k)+\wedgep(c,b)/(1-d)$ & Lean: scalar wedge law; rational checks \\
+Two-register reciprocal read/write & $\defect=\det(B)(D_{12}-D_{21})/\det(I-D)$; symmetric $D$ or singular $B$ gives no direction & Lean: two-register wedge law and no-go theorems \\
+$n$-channel, $A=A\T$, $C=B\T$ & $\skewop(T)=B\T M(D-D\T)M\T B$; rank-one $B$ gives no direction & Lean: $n$-channel skew law and rank-one no-go \\
+Full single layer, \url{pre_read}, repeated token & output converges; no exact toggle; asymptotic argmax boundary not excluded & paper proof (Lemma~\ref{lem:static-attn}, Proposition~\ref{prop:l2a}) + numerical check \\
+One-hot, nonnegative, forced projection, per-register simplex address & one-step argmax cannot flip; by induction all steps stay put & Lean: per-register barrier; 8/8 configurations constant $q_0$ \\
+One-hot, nonnegative, forced projection, shared scalar address $a_k\le1$ & one-step argmax cannot flip even without $\sum a=1$ & Lean: shared-scalar barrier \\
+\bottomrule
+\end{tabular}
+\caption{Formalized and analytic expressivity boundary. ``Lean'' denotes a machine-checked theorem; ``paper proof'' denotes a proof in this manuscript not formalized in Lean. Full Lean identifier names appear in the surrounding text and in the artifact repository.}
+\label{tab:formal-boundary}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.35\linewidth}p{0.30\linewidth}@{}}
+\toprule
+Setting & Conclusion & Evidence \\
+\midrule
+Full \texttt{LedgeredLayer}, \texttt{sigmoid}, one-hot slice & argmax preserved in 200/200 trials; state becomes soft, exact one-hot 0/200 & alignment error $5.96\times10^{-8}$; alignment script \\
+Full \texttt{LedgeredLayer}, default \texttt{tanh} & single-step flip is possible & explicit layer counterexample ($c=-0.995055$) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, per-register, \textbf{linear} & numerical solutions exist; four-transition certificate exists for seed~2 & linear+dense 2/5 (seed~2 certified); linear+one-hot 0/5; budget scan 0/13, 0/12 (linear+MLP combined) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, per-register, \textbf{MLP} & numerical solutions on the test distribution only; no four-transition certificate yet & MLP+dense 3/5; MLP+one-hot 2/5; budget scan 0/13, 0/12 (linear+MLP combined) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, shared scalar & still collapses to constant $q_0$ & 4/4 configurations at 600/3000 steps; Lean shared theorem \\
+\texttt{tanh}+straight-through, forced one-hot, shared/linear & solutions exist; optimization unstable & linear+shared 3/10 dense, 1/10 one-hot; negative raw diagnostics \\
+Single scalar $\pm1$ control & \texttt{tanh}: 5/5 solve to $T=64$; \texttt{sigmoid}: 5/5 locked at $+1$ & fixed-margin loss $0.1269$; absorbing-state calculation \\
+\url{post_read}+linear, toy toggle & fits training length, degrades under extrapolation & toy only: $1.000$ at $T=8$, $0.662$ at $T=64$ \\
+\url{post_read}+MLP (L3 sketch) & construction sketch + toy support; no finite-$T$ $\varepsilon$-approximation theorem & $1.000$ through $T=256$ in toy; proof not closed \\
+Pure feed-forward softmax Transformer lower bound & open & no proof in this work \\
+\bottomrule
+\end{tabular}
+\caption{Numerical and experimental expressivity boundary. Seed counts and ``toy'' denote finite numerical experiments, not universal claims. The four-transition certificate covers the linear decoupled configuration only; MLP decoupled solutions have not yet been certified.}
+\label{tab:numerical-boundary}
+\end{table}
+
+\section{Related Work}
+\label{sec:related}
+Our work sits between two literatures. On the expressivity side, Hahn~\cite{hahn2020} gives theoretical limitations of self-attention on certain formal languages; finite-precision recurrent networks and their formal-language capacity are studied in~\cite{weiss2018,deletang2023}; linear state-space sequence models~\cite{s4,mamba} make the state-recurrence viewpoint explicit. A recent preprint~\cite{topological} argues that state tracking in transformers is constrained by depth and topology. More directly related are gated recurrent memories and writable memory networks: LSTMs~\cite{lstm} and memory networks~\cite{memnn} carry explicit state, Neural Turing Machines~\cite{ntm} and differentiable neural computers~\cite{dnc} make external memory addressable and writable, and linear attention has been interpreted as fast-weight programming~\cite{schlag2021}. Delta-rule variants~\cite{gateddelta} add targeted erasure and correction to such memories. Our layer shares the explicit read/write register view with these systems, but our goal is narrower: we analyze a specific bounded gated replacement and its exact one-step obstruction rather than proposing a high-capacity architecture. Our contribution is not a general transformer lower bound; it is a family of exact, layer-local statements about a specific gated register write, with machine-checked proofs for the linearized and one-hot nonnegative slices.
+
+On the verification side, Lean~4~\cite{lean4} and Mathlib~\cite{mathlib} provide the proof assistant and library used here. The 41-theorem development is modest in size but deliberately separates algebraic identities from modeling claims: the Lean theorems concern the linearized steady-state idealization and the forced one-hot probe, not a full nonlinear transformer. The companion ledgered-transport manuscript studies a physical transport analogy; the present paper is self-contained and focuses on coupling and expressivity.
+
+Finally, our treatment of evidence is close in spirit to reproducibility checklists: every empirical table is tied to a script and a log, the finite certificates are stored as weights, and the independent verifier avoids both PyTorch and retraining. This is also why we report negative results---failed seeds, budget scans that do not rescue them, and the \texttt{tanh} counterexample---rather than presenting only successful configurations.
+
+\section{Discussion and Limitations}
+\label{sec:evidence}
+\paragraph{What is proved.}
+The wedge-product identities (Theorems~\ref{thm:scalar-wedge}--\ref{thm:nchannel}) are proved in Lean under their stated invertibility and reciprocity hypotheses. The linear toggle obstruction (Proposition~\ref{prop:linear-toggle}) and the nonnegative one-hot barriers (Theorems~\ref{thm:per-register}--\ref{thm:shared}) are Lean theorems. Proposition~\ref{prop:l2a} is a paper proof whose two ingredients---static attention constancy and coordinate-wise affine contraction---are elementary; it has not been formalized in Lean.
+
+\paragraph{What is not proved.}
+\begin{itemize}[leftmargin=1.6em]
+\item The $n$-channel formula requires reciprocal read/write $C=B\T$; the case $C\neq B\T$ is open.
+\item For the unprojected full layer, the one-step barrier does not iterate because the written state becomes soft. Multi-step evolution of the soft state is open.
+\item L3 (post-read plus MLP write controller) is a construction sketch plus toy evidence. It is not a finite-$T$ $\varepsilon$-approximation theorem; LayerNorm handling, GELU interpolation, error accumulation, and weight verification remain to be closed.
+\item Seed success rates are not existence proofs for all random initializations or all architectures. The finite certificates cover two stored weight configurations.
+\item No pure feed-forward transformer lower bound is proved here. The formal four-experiment scripts \texttt{exp1}--\texttt{exp4} have only CPU smoke tests in the recorded environment; no GPU-scale result is claimed.
+\item Kernel replay by \texttt{leanchecker} was not completed; clean rebuild and axiom printing are the strongest checks recorded.
+\end{itemize}
+
+\paragraph{Why keep \texttt{tanh} as default?}
+The \texttt{tanh} candidate is outside Theorem~\ref{thm:shared}, and its counterexample is a genuine expressivity route rather than an implementation bug. Keeping it as the library default preserves comparability with the existing baselines (toggle, 3-state cycle, $K=2$, decoupling experiments). The \texttt{sigmoid} variant is available explicitly and is the one covered by the shared-scalar theorem. Reporting both modes is more informative than hiding the counterexample: the paper has a nonnegative impossibility theorem and a signed-candidate escape route side by side.
+
+\paragraph{Threats to validity.}
+The toy experiments use small $d_{\mathrm{model}}$, short training lengths, and a limited number of seeds; they are intended as probes, not benchmark claims. The full-layer alignment uses randomized parameter draws and floating-point comparison, not exhaustive verification. The four-transition certificates depend on the hard projection definition; straight-through gradients are a training device and do not alter the certificate's forward semantics. Finally, the linearized model is an analytic idealization: its no-go results constrain the linearized steady-state coupling, not every nonlinear ledger.
+
+\section{Conclusion}
+Ledgered attention admits a clean algebraic theory of directional coupling: in the linearized steady state, non-reciprocity is priced by wedge products and by the antisymmetric part of the ledger map, and a reciprocally read/written ledger with symmetric self-map or rank-one write cannot generate directionality. The same layer exposes a sharp expressivity boundary once states are one-hot and writes are nonnegative and bounded: a single gated write cannot move the argmax, for per-register gates on the simplex and even for shared scalar gates without the simplex normalization. The boundary is not universal: signed \texttt{tanh} candidates escape it, decoupled addresses with per-register controllers can find solutions on some seeds, and a post-read MLP controller shows promising toy extrapolation, though its finite-$T$ approximation remains unproved. The Lean development (41 theorems, clean build, standard axioms), exact rational checks, and finite weight certificates make the proved portion auditable and reproducible; the final boundary table marks precisely where proof ends and experiment or conjecture begins.
+
+\section*{Reproducibility and artifact map}
+The supporting repository contains: \url{LedgeredAttention/*.lean} (Lean development); \url{reference/model.py} and \url{reference/numeric_check.py}; probe scripts \url{experiments/exp0_toggle.py}, \url{experiments/l2b_onehot_probe.py}, \url{experiments/align_full_layer.py}, \url{experiments/scalar_pm1_control.py}, \url{experiments/probe_budget_scan.py}; certificate tooling \url{experiments/transition_certificate.py} and JSON files under \url{experiments/certificates/}; and logs under \url{experiments/logs/}. The pure-standard-library verification command is
+\begin{verbatim}
+python experiments/transition_certificate.py --verify-json
+\end{verbatim}
+and was also exercised with \texttt{python -S} to disable site-packages.
+
+\section*{AI assistance and responsibility}
+\phantomsection\label{sec:disclosure}
+The author used multiple AI systems, including Doubao, Kimi, and GLM, for idea exploration, Lean proof engineering, reference implementation, experiment scripting, artifact verification, and manuscript drafting. These contributions were iterative and are not assigned a numerical percentage. In addition, Grokbot independently completed a replication run on a virtual machine provided by SpaceXSI. All theorem statements and numerical certificates are independently checkable from the accompanying artifacts. The author reviewed and approved the final manuscript and takes full responsibility for its content.
+
+\begin{thebibliography}{99}
+\bibitem{vaswani2017}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, L.~Kaiser, and I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem{hahn2020}
+M.~Hahn.
+\newblock Theoretical limitations of self-attention in neural sequence models.
+\newblock \emph{Transactions of the Association for Computational Linguistics}, 8:156--171, 2020.
+
+\bibitem{weiss2018}
+G.~Weiss, Y.~Goldberg, and E.~Yahav.
+\newblock On the practical computational power of finite precision RNNs for language recognition.
+\newblock arXiv:1805.04908, 2018.
+
+\bibitem{deletang2023}
+G.~Del\'etang, A.~Ruoss, J.~Grau-Moya, T.~Genewein, L.~K. Wenliang, E.~Catt, C.~Cundy, M.~Hutter, S.~Legg, J.~Veness, and P.~A. Ortega.
+\newblock Neural networks and the Chomsky hierarchy.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2023.
+\newblock arXiv:2207.02098.
+
+\bibitem{lstm}
+S.~Hochreiter and J.~Schmidhuber.
+\newblock Long short-term memory.
+\newblock \emph{Neural Computation}, 9(8):1735--1780, 1997.
+
+\bibitem{memnn}
+J.~Weston, S.~Chopra, and A.~Bordes.
+\newblock Memory networks.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2015.
+\newblock arXiv:1410.3916.
+
+\bibitem{ntm}
+A.~Graves, G.~Wayne, and I.~Danihelka.
+\newblock Neural Turing machines.
+\newblock arXiv:1410.5401, 2014.
+
+\bibitem{dnc}
+A.~Graves et al.
+\newblock Hybrid computing using a neural network with dynamic external memory.
+\newblock \emph{Nature}, 538(7626):471--476, 2016.
+
+\bibitem{s4}
+A.~Gu, K.~Goel, and C.~R\'e.
+\newblock Efficiently modeling long sequences with structured state spaces.
+\newblock arXiv:2110.13985, 2022.
+
+\bibitem{mamba}
+A.~Gu and T.~Dao.
+\newblock Mamba: Linear-time sequence modeling with selective state spaces.
+\newblock arXiv:2312.00752, 2023.
+
+\bibitem{schlag2021}
+I.~Schlag, K.~Irie, and J.~Schmidhuber.
+\newblock Linear transformers are secretly fast weight programmers.
+\newblock In \emph{Proceedings of the 38th International Conference on Machine Learning (ICML)}, PMLR 139:9355--9366, 2021.
+
+\bibitem{gateddelta}
+S.~Yang, J.~Kautz, and A.~Hatamizadeh.
+\newblock Gated delta networks: Improving Mamba2 with delta rule.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2025.
+\newblock arXiv:2412.06464.
+
+\bibitem{topological}
+M.~C. Mozer, S.~A. Siddiqui, and R.~Liu.
+\newblock The topological trouble with transformers.
+\newblock arXiv:2604.17121v5, 2026.
+
+\bibitem{lean4}
+L.~de~Moura and S.~Ullrich.
+\newblock The Lean 4 theorem prover and programming language.
+\newblock In \emph{Automated Deduction -- CADE 28}, 2021.
+
+\bibitem{mathlib}
+The mathlib Community.
+\newblock The Lean mathematical library.
+\newblock In \emph{Proceedings of the 9th ACM SIGPLAN International Conference on Certified Programs and Proofs (CPP)}, 2020.
+\end{thebibliography}
+
+\end{document}

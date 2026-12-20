@@ -1,0 +1,29 @@
+Independent replication record
+Date: 2026-12-20 (Asia/Shanghai)
+Host: separate Linux virtual machine
+OS: Debian GNU/Linux 13 (trixie) x86_64
+Kernel: 6.12.115+
+Lean: Lean (version 4.34.1, x86_64-unknown-linux-gnu, commit 5045d0056413266e57c625dcd7c365b10e377c52, Release)
+Project lean-toolchain: leanprover/lean4:v4.34.1
+Mathlib revision: d13f23b723b8a846827a245b89c10fc7d3f11612
+Python: Python 3.13.5
+
+leanchecker replay, 2026-12-20, each project module:
+  LedgeredAttention exit=0 output_bytes=0
+  LedgeredAttention.Basic exit=0 output_bytes=0
+  LedgeredAttention.Attention exit=0 output_bytes=0
+  LedgeredAttention.Conjectures exit=0 output_bytes=0
+  LedgeredAttention.Expressivity exit=0 output_bytes=0
+  LedgeredAttention.Ledger exit=0 output_bytes=0
+  LedgeredAttention.MatrixLedger exit=0 output_bytes=0
+  LedgeredAttention.NChannel exit=0 output_bytes=0
+Earlier same-day summary: all exit=0 ms=6582
+
+Clean rebuild: Build completed successfully (1266 jobs).
+Axiom audit lines: 41
+numeric_check.py exit=0; printed 500/500, 500/500, 200/200, 200/200; groups 1 and 4 skip d=1, so 465 and 180 instances were actually checked.
+expressivity_counterexamples.py exit=0; 625 matrices, 0 solutions. The optional torch numerical portion of that script was skipped because system python3 had no torch.
+transition_certificate.py --verify-json exit=0; both certificates PASS, 4/4 transitions, 3586 positions, 0 errors.
+python3 -S transition_certificate.py --verify-json exit=0; same result.
+Section 4.6 rerun logs are under section46/.
+Not covered by this record: a new proof of Proposition 4.3, the L3 construction, or GPU-scale exp1-exp4.

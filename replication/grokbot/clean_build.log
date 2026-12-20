@@ -1,0 +1,9 @@
+✔ [1258/1266] Built LedgeredAttention.Basic (1.1s)
+✔ [1259/1266] Built LedgeredAttention.Conjectures (975ms)
+✔ [1260/1266] Built LedgeredAttention.Attention (1.0s)
+✔ [1261/1266] Built LedgeredAttention.NChannel (1.5s)
+✔ [1262/1266] Built LedgeredAttention.Expressivity (1.6s)
+✔ [1263/1266] Built LedgeredAttention.Ledger (1.1s)
+✔ [1264/1266] Built LedgeredAttention.MatrixLedger (1.1s)
+✔ [1265/1266] Built LedgeredAttention (1.0s)
+Build completed successfully (1266 jobs).
