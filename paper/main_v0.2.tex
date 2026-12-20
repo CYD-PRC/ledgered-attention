@@ -225,7 +225,7 @@ The verification record is:
 \item source scan reports zero \texttt{sorry} and no custom \texttt{axiom} or \texttt{opaque} declarations;
 \item \texttt{\#print axioms} over all 41 theorems depends only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}; the audit output is \url{scripts/audit_output.txt};
 \item a separate exact-rational script (\url{reference/numeric_check.py}) checks rational instances of the scalar and two-register identities. It prints 500/500, 500/500, 200/200, and 200/200, but in the first and fourth groups it skips samples with $d=1$, so those two groups actually check 465 and 180 instances; the second and third groups count successful instances and do check 500 and 200. A separate script (\url{experiments/expressivity_counterexamples.py}) exhausts 625 matrices for the linear toggle obstruction with zero counterexamples;
-\item kernel replay by \texttt{leanchecker} was not completed in the recorded environment. We report this as an unfinished verification step rather than claiming a full kernel replay.
+\item The recorded local verification did not complete a \texttt{leanchecker} kernel replay: the verification script skipped the checker, and a separate unparameterized run was stopped after more than five minutes while it scanned dependencies. A subsequent independent replication on Debian~13 with Lean~4.34.1 completed module-local replays for the eight modules listed in \url{replication/grokbot/ENVIRONMENT.txt}, all with exit code 0. \texttt{LedgeredAttention.Audit}, which prints the axiom audit and declares no theorems, was not among those eight. A later replay of \texttt{LedgeredAttention.Audit} in the same environment also exited with code 0, with empty output.
 \end{itemize}
 
 The theorem statements do not depend on any unproved ``capacity bound'' definition; the definition \texttt{LedgerWriteCapBound} in \texttt{Conjectures.lean} is not referenced by the proved results.
@@ -491,7 +491,7 @@ The wedge-product identities (Theorems~\ref{thm:scalar-wedge}--\ref{thm:nchannel
 \item L3 (post-read plus MLP write controller) is a construction sketch plus toy evidence. It is not a finite-$T$ $\varepsilon$-approximation theorem; LayerNorm handling, GELU interpolation, error accumulation, and weight verification remain to be closed.
 \item Seed success rates are not existence proofs for all random initializations or all architectures. The finite certificates cover two stored weight configurations.
 \item No pure feed-forward transformer lower bound is proved here. The formal four-experiment scripts \texttt{exp1}--\texttt{exp4} have only CPU smoke tests in the recorded environment; no GPU-scale result is claimed.
-\item Kernel replay by \texttt{leanchecker} was not completed; clean rebuild and axiom printing are the strongest checks recorded.
+\item The recorded local verification did not complete a \texttt{leanchecker} kernel replay; clean rebuild and axiom printing are the strongest checks recorded there. A later independent replication completed module-local replays for the eight modules listed in \url{replication/grokbot/ENVIRONMENT.txt}, all with exit code 0, and a subsequent replay of \texttt{LedgeredAttention.Audit} also exited with code 0.
 \end{itemize}
 
 \paragraph{Why keep \texttt{tanh} as default?}
@@ -509,6 +509,8 @@ The supporting repository contains: \url{LedgeredAttention/*.lean} (Lean develop
 python experiments/transition_certificate.py --verify-json
 \end{verbatim}
 and was also exercised with \texttt{python -S} to disable site-packages.
+
+The artifact is publicly available at \url{https://github.com/CYD-PRC/ledgered-attention}, at commit \texttt{8ab6c6c32bf3bd481d05453adbedfac4711af57b}. The independent replication record, including the \texttt{leanchecker} results, is \url{https://github.com/CYD-PRC/ledgered-attention/blob/8ab6c6c32bf3bd481d05453adbedfac4711af57b/replication/grokbot/ENVIRONMENT.txt}.
 
 \section*{AI assistance and responsibility}
 \phantomsection\label{sec:disclosure}
