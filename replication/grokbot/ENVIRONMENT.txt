@@ -27,3 +27,9 @@ transition_certificate.py --verify-json exit=0; both certificates PASS, 4/4 tran
 python3 -S transition_certificate.py --verify-json exit=0; same result.
 Section 4.6 rerun logs are under section46/.
 Not covered by this record: a new proof of Proposition 4.3, the L3 construction, or GPU-scale exp1-exp4.
+
+Additional leanchecker replay, 2026-12-20 (Asia/Shanghai), same Debian 13 / Lean 4.34.1 environment:
+  LedgeredAttention.Audit exit=0 output_bytes=0
+This module was not in the eight-module list above. It prints axioms and declares no theorems.
+The eight modules listed above were replayed again in the same session, each with exit code 0 and empty output.
+Log: replication/grokbot/leanchecker/leanchecker_LedgeredAttention.Audit.txt
