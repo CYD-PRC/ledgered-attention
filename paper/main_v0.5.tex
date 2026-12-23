@@ -1,0 +1,923 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage[hidelinks,
+  pdftitle={Ledgered Attention: A Formalized Wedge-Product Law and One-Step Barriers for Nonnegative Gated Writes},
+  pdfauthor={Miaosheng Wang},
+  pdfsubject={Ledgered attention, formal verification, expressivity, Lean 4, state tracking, sampling stability},
+  pdfkeywords={ledgered attention, wedge product, expressivity, Lean 4, state tracking, G-Pass@k}
+]{hyperref}
+\usepackage{xurl}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\defect}{\operatorname{defect}}
+\newcommand{\skewop}{\operatorname{skew}}
+\newcommand{\wedgep}{\wedge}
+\newcommand{\onehot}{\mathbf{e}}
+\newcommand{\T}{^{\top}}
+
+\title{Ledgered Attention: A Formalized Wedge-Product Law and One-Step Barriers for Nonnegative Gated Writes}
+\author{Miaosheng Wang\\[-0.2em]
+\small ORCID: 0009-0003-2767-2421}
+\date{Draft v0.5 --- December 23, 2026}
+
+\begin{document}
+\setlength{\emergencystretch}{2em}
+\maketitle
+
+\begin{abstract}
+Ledgered attention augments a causal attention layer with a small bank of dynamically readable and writable registers. We study it as an architectural boundary problem for a specific bounded gated replacement, not as a claim that it outperforms transformers. For the linearized model $T=A+C(I-D)^{-1}B$, we prove a wedge-product law: in the scalar-ledger case $\defect(T)=\wedgep(q,k)+\wedgep(c,b)/(1-d)$; for reciprocal two-register read/write $C=B\T$, $\defect(T)=\det(B)(D_{12}-D_{21})/\det(I-D)$; and for symmetric $A$ and reciprocal $C=B\T$ in $n$ channels, $\skewop(A+B\T M B)=B\T M(D-D\T)M\T B$, where $M=(I-D)^{-1}$. A local-linearization bridge connects this idealization to the implemented layer: in the default \url{pre_read} mode the state Jacobian $D=\mathrm{diag}(1-a_k g_d)$ is diagonal with entries in $(0,1)$, hence symmetric with positive eigenvalues; the dynamic antisymmetric term $B\T M(D-D\T)M\T B$ therefore vanishes identically, and directionality can arise only from the static path $A$ or from non-reciprocal read/write $C\neq B\T$. For $C=B\T+\Delta$ we give the exact decomposition $\skewop(T)=\skewop(A)+B\T M(D-D\T)M\T B+\skewop(\Delta M B)$; what remains open is a $D$-only structural pricing of the mismatch term $\skewop(\Delta M B)$ without reciprocity. The algebraic results are formalized in Lean~4 with Mathlib: 41 theorems, lemmas, and witnesses, zero \texttt{sorry}, no custom axioms, a clean rebuild, and a 41/41 audit whose dependencies are only the three standard axioms.\par\smallskip
+
+On the expressivity side, we prove one-step barriers for forced one-hot gated writes under hard projection. The linearized model cannot simulate a two-state toggle; a nonnegative one-step gated write cannot change the argmax of a one-hot state under $a\ge 0$, $\sum_k a_k=1$, $0<g_k<1$, $0\le c_k<1$, and in the shared-scalar setting ($0<g<1$, $0\le c\le 1$) the normalization $\sum_k a_k=1$ is unnecessary: $a_k\le 1$ suffices, and $a_k$ may be negative. These are single-step statements: without hard projection the barrier does not iterate, as an explicit two-step soft-state example shows. We align the shared-scalar theorem with the full \texttt{LedgeredLayer} per-coordinate write, give an explicit \texttt{tanh} counterexample, and separate existence from optimization. Four-transition certificates on stored weights prove all-sequence correctness for two forced-one-hot configurations, recomputed by an independent pure-Python verifier without PyTorch; positive constructions remain a construction sketch plus toy evidence.\par\smallskip
+
+Small-scale empirical probes (three layers, $d_{\mathrm{model}}=64$, 10 seeds) and zero-training diagnostics complete the boundary picture. At the default budget on S5 state tracking, ledgered attention trails a transformer with learned positional embeddings and neither extrapolates; a widened ledger with 3.2\% more parameters than the default transformer still trails at every length. MQAR reaches ceiling at 4000 steps, and same-token scaling is numerically close but not wall-clock-cheap. Position-resolved pass@$K$, G-Pass@$k$, and mG-Pass@$k$ show that repeatable sampling signal is concentrated near the start, with a wide gap between conservative cross-seed CI boundaries and upward-biased per-seed maxima, and no stable signal in tail positions, the last position, or whole sequences. Zero-training probes find signed, non-one-hot registers, smoothly varying write contraction with late-position half-lives of roughly 20 steps, and cross-register variance about an order of magnitude below cross-coordinate variance; these diagnostics are descriptive and do not establish a causal mechanism. The empirical results are probes with optimization-budget caveats, not claims about RL or billion-token training.
+\end{abstract}
+
+\section{Introduction}
+
+Static causal attention~\cite{vaswani2017} retains historical keys and values, but lacks a compact, explicitly writable recurrent state. A complementary design is to give each layer a small dynamic memory---a \emph{ledger}---that is read into the token representation and written back under a bounded, auditable update. The present paper analyzes a concrete version of this idea, \emph{ledgered attention}: a causal attention layer carrying $K$ registers, with read and write heads producing a gated replacement
+\begin{equation}
+r'_{k,d}=(1-a_k g_d)\,r_{k,d}+a_k g_d\,c_d .
+\label{eq:ledger-write}
+\end{equation}
+Here $a_k$ is a write-address weight, $g_d$ a gate, and $c_d$ a candidate value. The design has two motivations: explicit state tracking, and an update rule whose directionality can be audited algebraically.
+
+The unifying object is a boundary of a specific write rule rather than a menu of separate analogies. In the default \url{pre_read} mode, write heads see $h_t$ before the read, so the ledger's local self-map derivative is $D=\mathrm{diag}(1-a_k g_d)$: it is diagonal and symmetric, and every entry lies in $(0,1)$. Eliminating the steady-state ledger gives $T=A+C(I-D)^{-1}B$; because $D-D\T=0$, the dynamic antisymmetric term in the reciprocal case vanishes identically, and directionality can arise only from the direct token path $A$ or from non-reciprocal read/write $C\neq B\T$. Writing $C=B\T+\Delta$ gives an exact decomposition of the general effective coupling into these three pieces. The \url{post_read} mode breaks the diagonal structure, and the expressivity analysis asks when a bounded gated write can or cannot escape the resulting one-step barrier. This is an architectural boundary study: we do not claim that ledgered attention outperforms transformers.
+
+On the expressivity side, a natural goal is to implement a finite-state machine with a single layer and a small number of registers. We show that several plausible versions of this goal are obstructed, while distinguishing what is proved from what is observed. A constant linear recurrence $s_t=D s_{t-1}+B x_t$ cannot simulate a two-state toggle, because the state would have to obey both $D(q_1-q_0)=q_1-q_0$ and $D(q_1-q_0)=-(q_1-q_0)$. The reference single-layer implementation with \url{pre_read} writes and no position embedding cannot produce an exactly alternating output on a repeated token: static attention becomes constant, each register coordinate contracts to a fixed point, and the continuous output map converges as $t\to\infty$ (though finite-length interpolation is not excluded by convergence alone). For a forced one-hot state and a nonnegative bounded gated write under hard projection, an active coordinate strictly dominates every inactive coordinate after a single step, so a one-step flip is impossible. This is a one-step statement; without projection the barrier does not iterate, as a short two-step soft-state example shows. The barrier is formalized for per-register gates under simplex normalization and in a shared-scalar form that does not require $\sum_k a_k=1$ at all. We then align the theorem with the full layer when the candidate nonlinearity is \texttt{sigmoid}, whereas the default \texttt{tanh} lies outside the hypotheses and admits a concrete counterexample.
+
+The paper grades its evidence explicitly. Some statements are Lean theorems; some are paper-level proofs with numerical corroboration; some are exact-rational or finite-certificate checks; some are training experiments on random seeds; and one positive construction (a two-layer MLP write controller) remains a sketch with toy support. The formal development covers the core algebraic identities and the restricted one-step write barriers; the remaining claims follow the paper-level or empirical evidence standards stated with them. Section~\ref{sec:empirical} reports a controlled suite of small default-scale probes across S5 state tracking, MQAR, and a synthetic scaling task, with CPU/A100 replication, parameter/depth controls, FLOPs accounting, and position-resolved sampling diagnostics for stored state-tracking checkpoints. The probes are deliberately kept separate from the machine-checked theory: they establish scale-specific behavior of particular training configurations, not universal theorems. They include negative results (the default state-tracking configuration lags the transformer and does not extrapolate; a widened ledger with 3.2\% more parameters still trails), neutral results (MQAR reaches ceiling at 4000 steps; scaling is numerically close but not wall-clock-cheap), and zero-training state diagnostics (signed non-one-hot registers, write contraction, and cross-register dispersion). We do not train an RL agent or run a billion-token training run; the sampling study measures existing checkpoints, with explicit optimization-budget caveats, and the length-transfer probe is bounded as a non-isolated fixed-budget comparison.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=1.6em]
+\item A local-linearization bridge from the implemented \url{pre_read} layer to the Schur model ($D=\mathrm{diag}(1-a_kg_d)$, diagonal symmetric positive definite), a wedge-product law in scalar, two-register, and $n$-channel form, and an exact non-reciprocal decomposition $\skewop(T)=\skewop(A)+B\T M(D-D\T)M\T B+\skewop(\Delta MB)$, including no-go corollaries for symmetric ledgers, singular write maps, and rank-one writes (\S\ref{sec:model}, \S\ref{sec:wedge}).
+\item A Lean~4/Mathlib formalization of 41 theorems/lemmas/witnesses covering the wedge law, the two-state linear toggle obstruction, and the nonnegative one-hot write barrier, with clean-build and axiom audits (\S\ref{sec:lean}, \S\ref{sec:expressivity}).
+\item A precise model-by-model expressivity boundary: linearized model, full single-layer reference model, forced one-hot probe, and scalar $\pm 1$ control (\S\ref{sec:expressivity}).
+\item Full-layer alignment of the shared-scalar barrier, an explicit \texttt{tanh} counterexample, a separate treatment of the \texttt{sigmoid} variant, and an explicit two-step counterexample showing why the hard-projection single-step barrier does not iterate (\S\ref{sec:alignment}).
+\item Finite certificates for two trained forced-one-hot solutions: four transitions on $\{0,1\}\times\{0,1\}$, exhaustive verification through $T=8$, and an independent pure-Python verifier that needs no PyTorch (\S\ref{sec:certificates}).
+\item A graded evidence table and an explicit account of what is \emph{not} proved: unprojected multi-step behavior, the \url{post_read}+MLP construction, and pure feed-forward transformer lower bounds (\S\ref{sec:evidence}).
+\item An empirical probe suite on S5 state tracking, MQAR, and a synthetic scaling task with 10 seeds, CPU/A100 replication, parameter/depth controls, FLOPs accounting, and position-resolved pass@$K$/G-Pass@$k$/mG-Pass@$k$ diagnostics, plus two zero-training register/write diagnostics; it separates early-prefix sampling signal from tail and whole-sequence stability and records the optimization-budget limits of the length-transfer probe (\S\ref{sec:empirical}).
+\end{enumerate}
+
+\section{The Ledgered Attention Model}
+\label{sec:model}
+
+\subsection{Layer equations}
+Let $x_t\in\R^d$ be the input representation at position $t$, and let $r_{t,k}\in\R^D$ denote register $k\in\{1,\dots,K\}$. A single layer performs:
+
+\begin{enumerate}[leftmargin=1.6em]
+\item \emph{Static causal attention.} With normalized input $h_t=\mathrm{LN}_1(x_t)$, queries, keys, and values are linear projections of $h_t$. For a single head,
+\[
+\alpha_{t,i}=\frac{\exp(\langle q_t,k_i\rangle/\sqrt{d_h})}{\sum_{j\le t}\exp(\langle q_t,k_j\rangle/\sqrt{d_h})},
+\qquad
+\mathrm{ctx}_t=\sum_{i\le t}\alpha_{t,i}v_i,
+\qquad
+x_t^{\mathrm{att}}=x_t+W_O\,\mathrm{ctx}_t .
+\]
+No positional embedding is assumed in the ledgered layer; the transformer baseline's learned positional embedding is specified in \S\ref{sec:empirical}.
+\item \emph{Register read.} A read query $rq_t=W_r h_t$ scores each register,
+\[
+\rho_{t,k}=\frac{\langle rq_t,r_{t,k}\rangle}{\sqrt{D}},\qquad
+p_t=\mathrm{softmax}(\rho_t),\qquad
+\mathrm{read}_t=\sum_{k=1}^K p_{t,k}r_{t,k},
+\]
+and the read vector is added to the token stream, $\tilde x_t=x_t^{\mathrm{att}}+\mathrm{read}_t$.
+\item \emph{Register write.} In the default \url{pre_read} mode the write heads see $z_t=h_t$; in the \url{post_read} mode they see $z_t=\mathrm{LN}_1(\tilde x_t)$. With linear heads,
+\[
+a_t=\mathrm{softmax}(W_a z_t),\qquad
+g_t=\sigma(W_g z_t),\qquad
+u_t=\tau(W_u z_t),
+\]
+where $\tau$ is \texttt{tanh} by default or \texttt{sigmoid} when the nonnegative candidate option is selected. Registers update coordinate-wise by Eq.~\eqref{eq:ledger-write}: for each $k,d$,
+\begin{equation}
+r_{t+1,k,d}=(1-a_{t,k}g_{t,d})\,r_{t,k,d}+a_{t,k}g_{t,d}\,u_{t,d}.
+\label{eq:full-write}
+\end{equation}
+\item \emph{Output block.} The updated token representation passes through a residual feed-forward block (LayerNorm, MLP, residual) and a linear output head.
+\end{enumerate}
+
+The model variants used in our analysis differ only in the write input (\url{pre_read} vs.\ \url{post_read}), the write controller (linear vs.\ a one-hidden-layer MLP), and the candidate activation. The forced one-hot probe used in \S\ref{sec:barrier} is a reduced model with $K$ scalar registers, states constrained to one-hot vectors, and an optional hard projection after each write.
+
+\subsection{Linearization and Schur complement}
+For an algebraic analysis of directionality, linearize the dynamic ledger around its operating point. Let $s_t\in\R^n$ be the ledger state, $x_t$ the input, and $y_t$ the output. A linear ledgered layer is
+\begin{equation}
+s_t = D s_{t-1} + B x_t,\qquad y_t=C s_t + A x_t,
+\label{eq:linear-ledger}
+\end{equation}
+where $A,C$ are $2\times 2$ couplings in the two-channel analysis, $B$ is the write map, and $D$ is the ledger self-map. At a steady state $s_t=s_{t-1}=s$, one has $(I-D)s=Bx$, hence
+\begin{equation}
+y = A x + C(I-D)^{-1}B x = T x,\qquad T:=A+C(I-D)^{-1}B.
+\label{eq:effective}
+\end{equation}
+We assume $I-D$ invertible whenever $(I-D)^{-1}$ appears. This is the only analytic premise needed in the scalar case, where it reads $1-d\neq 0$.
+
+\subsection{Local linearization of the implemented layer}
+\label{sec:local-linearization}
+The variables of Eq.~\eqref{eq:linear-ledger} are not free parameters: they are the local Jacobians of the implemented \texttt{LedgeredLayer}. Fix one layer at position $t$, let $r_t=(r_{t,k,d})\in\R^{KD}$ collect all registers (with $k\in\{1,\dots,K\}$, $d\in\{1,\dots,D\}$), let $x_t\in\R^d$ be the layer input, and let $y_t\in\R^d$ be the layer output after the read, write, and residual feed-forward block. Write the state update and output as $r_{t+1}=F(r_t,x_t)$ and $y_t=G(r_t,x_t)$. At an operating point $(r_t^*,x_t^*)$ define
+\begin{equation}
+D=\frac{\partial F}{\partial r_t}\in\R^{KD\times KD},\qquad
+B=\frac{\partial F}{\partial x_t}\in\R^{KD\times d},\qquad
+C=\frac{\partial G}{\partial r_t}\in\R^{d\times KD},\qquad
+A=\frac{\partial G}{\partial x_t}\in\R^{d\times d}.
+\label{eq:jacobians}
+\end{equation}
+For small perturbations $\delta r_t,\delta x_t$ around the operating point, $\delta r_{t+1}=D\delta r_t+B\delta x_t$ and $\delta y_t=C\delta r_t+A\delta x_t$, which is Eq.~\eqref{eq:linear-ledger} with $KD$ scalar channels. If the operating point is stationary, these Jacobians are constant and the steady-state elimination of Eq.~\eqref{eq:effective} applies directly; if the operating point varies with $t$, the same algebra applies to the frozen Jacobian at that point, not to the full nonlinear trajectory.
+
+\paragraph{Default \url{pre_read}: diagonal symmetric state Jacobian.}
+In \url{pre_read} mode the write heads see $h_t=\mathrm{LN}_1(x_t)$, which depends on the layer input but not on $r_t$; hence $a_t$, $g_t$, and the candidate $c_t:=u_t$ of Eq.~\eqref{eq:full-write} are independent of $r_t$. Differentiating Eq.~\eqref{eq:full-write} gives
+\begin{equation}
+\frac{\partial r_{t+1,k,d}}{\partial r_{t,k',d'}}
+=(1-a_{t,k}g_{t,d})\,\delta_{kk'}\delta_{dd'},
+\qquad
+D=\operatorname{diag}\bigl(1-a_{t,k}g_{t,d}\bigr)_{k,d}.
+\label{eq:pre-read-D}
+\end{equation}
+Since $a_{t,k}\in(0,1)$ (softmax) and $g_{t,d}\in(0,1)$ (sigmoid gate), every diagonal entry lies in $(0,1)$. Thus $D=D\T$ and $D$ is positive definite with positive eigenvalues. In particular,
+\begin{equation}
+B\T M(D-D\T)M\T B=0\qquad\text{identically in the default \url{pre_read} local linearization.}
+\label{eq:pre-read-kills-dynamic-skew}
+\end{equation}
+For the write-to-state map, writing $w_{k,d}=a_k g_d$ and suppressing the index $t$, the row of $B$ indexed by $(k,d)$ is
+\begin{equation}
+B_{(k,d),:}=(c_d-r_{k,d})\,\nabla_x w_{k,d}+w_{k,d}\,\nabla_x c_d ,
+\label{eq:pre-read-B}
+\end{equation}
+where $\nabla_x$ is taken at fixed $r_t$. For the read path, with $rq_t=W_r h_t$, scores $\langle rq_t,r_{t,k}\rangle/\sqrt D$, weights $p_{t,k}$, and $\mathrm{read}_t=\sum_k p_{t,k}r_{t,k}$, differentiating gives the block-column formula
+\begin{equation}
+\frac{\partial \mathrm{read}_t}{\partial r_{t,k}}
+=p_{t,k}I_D+\frac{p_{t,k}}{\sqrt D}(r_{t,k}-\mathrm{read}_t)\,rq_t\T .
+\label{eq:read-C}
+\end{equation}
+The block matrix with these $K$ columns is $C_{\mathrm{read}}$ (or $J_{y\leftarrow\mathrm{read}}C_{\mathrm{read}}$ if $y_t$ includes the downstream residual and feed-forward block), and $A=\partial y_t/\partial x_t|_{r_t}$ collects the direct attention, residual, and read-query input paths. The read and write heads are separately parameterized, so $C=B\T$ is an analytic reciprocity assumption, not an automatic consequence of the default architecture.
+
+\paragraph{\url{post_read}: the diagonal structure can break.}
+In \url{post_read} mode the write heads see $z_t=\mathrm{LN}_1(\tilde x_t)$, where $\tilde x_t=x_t^{\mathrm{att}}+\mathrm{read}_t$ and $\mathrm{read}_t$ depends on $r_t$ through Eq.~\eqref{eq:read-C}. Hence $a_t,g_t,c_t$ all depend on $r_t$, and
+\begin{equation}
+(D)_{(k,d),(k',d')}
+=(1-w_{k,d})\delta_{kk'}\delta_{dd'}
++(c_d-r_{k,d})\frac{\partial w_{k,d}}{\partial r_{t,k',d'}}
++w_{k,d}\frac{\partial c_d}{\partial r_{t,k',d'}} .
+\label{eq:post-read-D}
+\end{equation}
+The last two terms are generally nonzero and non-diagonal; $D$ need not be symmetric, and its antisymmetric part can contribute to the effective coupling even under reciprocal read/write. This is the structural distinction used in the full-layer alignment and in the next-experiment discussion.
+
+\paragraph{Non-reciprocal read/write and the static-path boundary.}
+Without assuming $C=B\T$, write $C=B\T+\Delta$ and $M=(I-D)^{-1}$. Then
+\begin{equation}
+\skewop(T)
+=\skewop(A)
++B\T M(D-D\T)M\T B
++\skewop(\Delta M B).
+\label{eq:nonrecip-decomp}
+\end{equation}
+Indeed, $\skewop$ is additive, $\skewop(A+B\T M B)$ is the $n$-channel law, and the remaining term is $\Delta M B-(B\T M\T\Delta\T)=\skewop(\Delta M B)$. Equation~\eqref{eq:nonrecip-decomp} is an exact identity valid for any $C$; it does not require reciprocity. What is not supplied by the $n$-channel theorem is a simple $D$-only structural pricing of $\skewop(\Delta M B)$: the mismatch term depends on the independent read/write discrepancy $\Delta$, and can be nonzero even when $D=D\T$. The identity itself is exact; what remains open is this structural pricing for the non-reciprocal term.
+
+Two further boundaries prevent over-reading the algebra. First, the static coupling $A_{ij}=q_i k_j$ in \S\ref{sec:wedge} is the bilinear two-channel abstraction behind the Lean wedge identities; it is not the full causal softmax attention of the implemented layer, whose weights $\alpha_{t,i}$ depend nonlinearly on the input and history. Second, in a multi-layer stack the input $x_t$ of a later layer depends on earlier layers' states, adding cross-layer Jacobian blocks that are outside the single-layer calculation above. The local-linearization bridge is therefore a layer-local statement about the implemented write, not a claim that the full nonlinear network is globally linear.
+
+\section{The Wedge-Product Law for Directional Coupling}
+\label{sec:wedge}
+
+\subsection{Scalar ledger}
+Let $u=(u_1,u_2)\in\R^2$ and define the planar wedge product
+\[
+\wedgep(u,v)=u_1v_2-u_2v_1 .
+\]
+For a $2\times 2$ coupling $T$ write $\defect(T)=T_{12}-T_{21}$; $\defect(T)=0$ iff $T$ is reciprocal (symmetric). The static attention coupling of query $q$ and key $k$ is $A_{ij}=q_i k_j$; its defect is $\wedgep(q,k)$. A single scalar register with write vector $b$, read vector $c$, and self-decay $d$ eliminates to
+\[
+L_{ij}=\frac{c_i b_j}{1-d},
+\]
+because $s=d s+\langle b,x\rangle$ gives $s=\langle b,x\rangle/(1-d)$ and $y=Cx$ adds $c\,s$.
+
+\begin{theorem}[Scalar wedge law]
+\label{thm:scalar-wedge}
+For $q,k,b,c\in\R^2$ and $d\in\R$ with $1-d\neq 0$, let $T=A(q,k)+L(b,c,d)$. Then
+\[
+\defect(T)=\wedgep(q,k)+\frac{\wedgep(c,b)}{1-d}.
+\]
+In particular, if $\wedgep(q,k)=0$ and $\wedgep(c,b)=0$, then $T$ is reciprocal.
+\end{theorem}
+
+\begin{proof}
+The defect is linear, so $\defect(T)=\defect(A(q,k))+\defect(L(b,c,d))$. Since $A_{ij}=q_i k_j$ and $L_{ij}=c_i b_j/(1-d)$,
+\[
+\defect(T)=q_1k_2-q_2k_1+\frac{c_1b_2-c_2b_1}{1-d}
+=\wedgep(q,k)+\frac{\wedgep(c,b)}{1-d}. \qedhere
+\]
+\end{proof}
+
+The formula separates the two sources of directional update: the static attention path prices query--key misalignment, whereas the ledger path prices read--write misalignment, weighted by the inverse memory gap $1/(1-d)$. The denominator is not a technical artifact: at $d=1$, $1-d$ is singular. In the scalar ledger the steady-state equation reduces to $\langle b,x\rangle=0$, so the steady state is non-unique when that condition holds and absent otherwise.
+
+\begin{remark}[Finite horizon]
+The wedge law is a steady-state statement. Starting from $s_0=0$ with a constant input for which $\langle b,x\rangle$ is fixed, unrolling $s_{i+1}=d s_i+\langle b,x_i\rangle$ gives $s_t=(1-d^t)\langle b,x\rangle/(1-d)$; hence the finite-$t$ ledger map is $L_t=(1-d^t)c b\T/(1-d)$ and its defect is $(1-d^t)\wedgep(c,b)/(1-d)$. For $0<d<1$, the directional term grows monotonically toward its asymptotic value at rate $1-d^t$, saturating as the memory gap closes. This is a statement about coupling strength, not about the reliability of a learned state: along the empirical sequences, the theoretical directional coupling increases with $t$, whereas sampling reliability decreases with $t$ (\S\ref{sec:empirical}). The two trends run in opposite directions and are not evidence of a common mechanism.
+\end{remark}
+
+\subsection{Two-register ledger and no-go corollaries}
+Now let $A,B,C,D$ be $2\times 2$ matrices and set
+\[
+T=A+C(I-D)^{-1}B.
+\]
+When read and write are reciprocal ($C=B\T$), the ledger contribution is a congruence-like sandwich.
+
+\begin{theorem}[Two-register wedge law]
+\label{thm:two-register}
+Let $A,B,D$ be $2\times 2$ real matrices with $A=A\T$ and $\det(I-D)\neq 0$. Then
+\[
+\defect\!\left(A+B\T(I-D)^{-1}B\right)
+=\det(B)\,\frac{D_{12}-D_{21}}{\det(I-D)}.
+\]
+Consequently:
+\begin{enumerate}[leftmargin=1.6em]
+\item if $D_{12}=D_{21}$ (the ledger self-map is reciprocal), the effective coupling is reciprocal;
+\item if $\det B=0$, the ledger cannot contribute directionality, regardless of the asymmetry of $D$;
+\item if the effective coupling is non-reciprocal, then necessarily $D_{12}\neq D_{21}$ and $\det B\neq 0$.
+\end{enumerate}
+\end{theorem}
+
+\begin{remark}[Non-symmetric static attention]
+The assumption $A=A\T$ only isolates the ledger contribution. Since the defect is linear, Theorem~\ref{thm:two-register} extends verbatim to arbitrary $A$ as
+\[
+\defect\!\left(A+C(I-D)^{-1}B\right)=\defect(A)+\det(B)\,\frac{D_{12}-D_{21}}{\det(I-D)}
+\quad\text{when }C=B\T,
+\]
+and the $n$-channel formula becomes $\skewop(A+B\T M B)=\skewop(A)+B\T M(D-D\T)M\T B$. For the static attention path $A_{ij}=q_i k_j$, the two-dimensional defect is $\defect(A)=q_1k_2-q_2k_1=\wedgep(q,k)$, which is exactly the query--key term of Theorem~\ref{thm:scalar-wedge}. Thus the theorems do not exclude the generic non-symmetric attention path; they decompose it into an attention defect and a ledger defect.
+\end{remark}
+
+The determinant factor is the two-dimensional shadow of a general rank condition: a direction-reversing loop needs both a non-symmetric ledger map and a full-rank write/read channel. The corresponding Lean theorem is \url{effFull_defect_of_transpose}, together with the no-go theorems \url{effFull_reciprocal_of_symmetric_ledger}, \url{effFull_reciprocal_of_detC_zero}, and the contrapositive \url{effFull_nonrecip_imp}.
+
+\subsection{\texorpdfstring{$n$-channel}{n-channel} generalization}
+For $n$ channels, define the skew defect $\skewop(T)=T-T\T$. Suppose $A=A\T$, $M$ is a two-sided inverse of $I-D$, and $T=A+B\T M B$.
+
+\begin{theorem}[\texorpdfstring{$n$-channel}{n-channel} skew law]
+\label{thm:nchannel}
+Under the hypotheses above,
+\[
+\skewop(A+B\T M B)=B\T M\,(D-D\T)\,M\T B .
+\]
+In particular, if $D=D\T$, then $T$ is symmetric; and if $B$ has rank at most one (an outer product), then $B\T M(D-D\T)M\T B=0$ for every invertible $I-D$, so $T$ is symmetric.
+\end{theorem}
+
+The rank-one statement is the algebraic core of the ``rank-one write obstruction'': the antisymmetric part of $D$ can only be observed through the image of $B$, and a rank-one image cannot carry both independent directions of a two-dimensional skew matrix. The two-dimensional identity behind the determinant factor is the sandwich formula $X\T\,\skewop_2(s)\,X=\det(X)\,\skewop_2(s)$ for $X\in\R^{2\times2}$, formalized as \url{sandwich_skew2} and \url{outer_sandwich_eq}. When $C\neq B\T$, writing $C=B\T+\Delta$ gives the exact identity of Eq.~\eqref{eq:nonrecip-decomp}: the extra term $\skewop(\Delta MB)$ is directly computable from the read/write mismatch, but it has no general expression in $D$ alone. The unresolved question is a simple $D$-only structural pricing or classification of $\skewop(\Delta MB)$ without the reciprocity hypothesis; the identity itself does not require reciprocity.
+
+\subsection{Interpretation and design consequences}
+The theorem yields a short architectural checklist for any layer that intends to produce non-reciprocal effective coupling:
+\begin{enumerate}[leftmargin=1.6em]
+\item static attention contributes $\wedgep(q,k)$, so non-reciprocity of the static path requires non-parallel query/key channels;
+\item the ledger path contributes $\wedgep(c,b)/(1-d)$, so read and write directions must be misaligned;
+\item for a matrix ledger with reciprocal read/write, the self-map $D$ must be non-symmetric in the basis seen by $B$, and $B$ must have rank at least two (in the two-channel case, $\det B\neq0$).
+\end{enumerate}
+These are statements about the linearized steady state, not about a trained deep network; they identify which parameter blocks can and cannot source a directional loop.
+
+\subsection{Lean formalization and audit}
+\label{sec:lean}
+The algebraic development is formalized in Lean~4 (toolchain \url{leanprover/lean4:v4.34.1}) with Mathlib v4.34.1 (revision \texttt{d13f23b723b8a846827a245b89c10fc7d3f11612}). The development consists of nine \texttt{.lean} files and 41 theorems, lemmas, and witnesses, distributed as follows.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+Module & Content & Theorems \\
+\midrule
+\texttt{Basic}/\texttt{Attention} & coupling definitions, defect, wedge, static attention & 6 \\
+\texttt{Ledger} & scalar ledger, wedge law, witnesses & 11 \\
+\texttt{MatrixLedger} & two-register Schur complement and no-go results & 11 \\
+\texttt{NChannel} & $n$-channel skew law and rank-one no-go & 8 \\
+\texttt{Expressivity} & linear toggle and nonnegative one-hot write barriers & 5 \\
+\midrule
+Total & & 41 \\
+\bottomrule
+\end{tabular}
+\caption{Theorem distribution in the Lean development. Counts include core identities, no-go corollaries, helper lemmas, and numerical witness theorems.}
+\label{tab:lean-counts}
+\end{table}
+
+The verification record is:
+\begin{itemize}[leftmargin=1.6em]
+\item clean rebuild completed in 49.1\,s over 1266 jobs (\url{experiments/logs/verify_clean_41.log});
+\item source scan reports zero \texttt{sorry} and no custom \texttt{axiom} or \texttt{opaque} declarations;
+\item \texttt{\#print axioms} over all 41 items depends only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}; the audit output is \url{scripts/audit_output.txt};
+\item a separate exact-rational script (\url{reference/numeric_check.py}) checks rational instances of the scalar and two-register identities; it reports 465/465 valid scalar draws (35 skipped because $d=1$), 500/500 two-register instances, 200/200 symmetric-ledger no-go instances, and 180/180 valid steady-state draws (20 skipped because $d=1$). A separate script (\url{experiments/expressivity_counterexamples.py}) exhausts 625 matrices for the linear toggle obstruction with zero counterexamples;
+\item the no-custom-axioms claim rests on the recorded audit, the clean rebuild, and an independently printed replay of \texttt{LedgeredAttention.Audit} in a clean Lake environment against the pinned Mathlib revision: it exited with code 0 and printed all 41 \texttt{\#print axioms} lines, each depending only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}, archived as \url{replication/grokbot/audit_replay_20261223.txt}. No separately printed full \texttt{leanchecker} kernel-replay transcript for \texttt{Audit} is claimed; the local and independent replay history is recorded in the Reproducibility and artifact map.
+\end{itemize}
+
+The theorem statements do not depend on any unproved ``capacity bound'' definition; the definition \texttt{LedgerWriteCapBound} in \texttt{Conjectures.lean} is not referenced by the proved results.
+
+\section{Expressivity Boundary of Gated Ledger Writes}
+\label{sec:expressivity}
+
+We now pass from steady-state coupling to the expressivity of one-layer ledgered models on a minimal state-tracking task. The task is the two-state \emph{toggle}: input alphabet $\{0,1\}$, state set $\{q_0,q_1\}$, symbol $0$ leaves the state unchanged, and symbol $1$ swaps $q_0\leftrightarrow q_1$.
+
+\subsection{Model ladder and evidence conventions}
+We distinguish four models, because claims that hold for one do not automatically hold for another.
+\begin{description}[leftmargin=1.3em,style=nextline]
+\item[L1 (linearized).] $s_t=D s_{t-1}+B x_t$ with constant $D,B$ (\S\ref{sec:model}).
+\item[L2a (reference single layer, \url{pre_read}).] Full \texttt{LedgeredLayer} with static causal attention, registers, residual/MLP/output head; write heads see $h_t$ before register read; linear or MLP write controller.
+\item[L2b (post-read single layer).] Same layer, but write heads see the post-read representation $\mathrm{LN}_1(\tilde x_t)$.
+\item[L3 (post-read + MLP write controller).] L2b with a one-hidden-layer MLP write controller and a single-register scalar/vector state encoding. This is a proposed positive construction, not an implemented theorem.
+\end{description}
+In addition we use a \emph{forced one-hot probe}: a reduced $K$-register scalar model in which the state is represented by $\onehot_q$, the forward pass projects the post-write state to the hard one-hot vector $\onehot_{\arg\max}$, and straight-through gradients are used in the backward pass. Hard projection changes the forward state machine; straight-through is only a backward approximation, not a claim that the forward dynamics is unchanged.
+
+\subsection{The linearized model cannot simulate toggle}
+\begin{proposition}[Linear toggle obstruction]
+\label{prop:linear-toggle}
+Let $n\ge1$, $D\in\R^{n\times n}$, $b_0,b_1,q_0,q_1\in\R^n$. There is no choice satisfying
+\[
+Dq_0+b_0=q_0,\quad Dq_1+b_0=q_1,\quad Dq_0+b_1=q_1,\quad Dq_1+b_1=q_0
+\]
+with $q_0\neq q_1$.
+\end{proposition}
+\begin{proof}
+Subtracting the first two equations gives $D(q_1-q_0)=q_1-q_0$. Subtracting the last two gives $D(q_1-q_0)=q_0-q_1=-(q_1-q_0)$. Hence $2(q_1-q_0)=0$, so $q_0=q_1$, a contradiction.
+\end{proof}
+
+The Lean statements are \url{linear_toggle_impossible} and the encoding-form variant \url{linear_toggle_no_encoding}. The scope is exact: the proposition rules out a linear recurrence realizing a state-dependent permutation of two distinct states. It does not deny linear models the ability to count, accumulate, or compute other linear functions.
+
+\subsection{The default single-layer reference model cannot exactly toggle}
+\label{sec:l2a}
+For the full L2a layer, a short convergence argument closes the gap between the dynamic register channel and the complete forward pass.
+
+\begin{lemma}[Static attention is constant on a repeated token]
+\label{lem:static-attn}
+Assume no positional embedding is added. If the same token embedding $e$ is repeated at all positions, then for every $t$ the pre-softmax attention scores are equal across all causal positions, the attention weights are uniform, and the attention context $\mathrm{ctx}_t$ is a constant vector independent of $t$.
+\end{lemma}
+\begin{proof}
+With fixed input $e$, $h_t=\mathrm{LN}_1(e)$ is constant, so $q_t=q$, $k_t=k$, and $v_t=v$ are constant. For $i\le t$, $\langle q_t,k_i\rangle=\langle q,k\rangle$ is independent of $i$, so the causal softmax weights are $1/(t+1)$. Therefore $\mathrm{ctx}_t=\frac1{t+1}\sum_{i=1}^t v=v$.
+\end{proof}
+
+\begin{proposition}[L2a convergence]
+\label{prop:l2a}
+Consider L2a with candidate activation either \texttt{tanh} or \texttt{sigmoid}, softmax write address $a\in(0,1)^K$ with $\sum_k a_k=1$, sigmoid gate $g\in(0,1)^D$, and a repeated token as in Lemma~\ref{lem:static-attn}. Then the full forward output sequence converges as $t\to\infty$; in particular it cannot realize an exact toggle whose two state outputs remain separated in the limit.
+\end{proposition}
+\begin{proof}[Proof sketch]
+The attention context is constant by Lemma~\ref{lem:static-attn}, so $x_t^{\mathrm{att}}$ and $h_t=\mathrm{LN}_1(x_t)$ are constant. In \url{pre_read} mode, the write parameters $a_k,g_d,c_d$ are constant in $t$ because they depend only on $h_t$. Each coordinate of Eq.~\eqref{eq:full-write} is an affine contraction
+\[
+r_{t+1,k,d}=(1-w_{k,d})r_{t,k,d}+w_{k,d}c_d,
+\qquad w_{k,d}=a_k g_d\in(0,1),
+\]
+whose unique fixed point is $c_d$ and whose contraction factor is $1-w_{k,d}\in(0,1)$. Hence all registers converge. The read weights $p_t=\mathrm{softmax}(\langle W_r h_t,r_{t,k}\rangle/\sqrt D)$ are continuous functions of the converging registers, so $p_t$ converges; hence $\mathrm{read}_t$ converges. The residual MLP, LayerNorm, and linear output head are continuous, so the output logits converge.
+\end{proof}
+
+Because $c_d$ is shared across registers, the fixed point of coordinate $d$ is the same for every $k$: the register index enters only the convergence rate $w_{k,d}=a_k g_d$. Thus the unprojected layer has no target-difference mechanism separating registers, only a lag difference. The cross-register diagnostic in \S\ref{sec:empirical-sampling} measures this at finite horizon: normalized cross-register variance is about $0.12$--$0.13$ at $t=95$ versus about $0.99$ for cross-coordinate variance, so the registers are much closer to one another than coordinates are; this is weak support for, not a consequence of, the shared-target reading, because different $w_{k,d}$ can yield different finite-step states even with a common fixed point. A register-indexed candidate $c_{k,d}$ would be the minimal architectural change that allows distinct fixed points; we leave it to future work.
+
+This proposition proves convergence of the full \emph{forward output}, not merely of the internal register channel. Two boundaries matter. First, the result is asymptotic as $t\to\infty$: it does not exclude a finite-length alternating construction, because for any fixed finite horizon a sufficiently wide continuous output network can in principle interpolate alternating outputs on the finite set of states encountered. Even asymptotically, if a binary decision boundary is approached, the \emph{argmax} of logits could in principle alternate while the logit vectors converge; Proposition~\ref{prop:l2a} excludes exact alternation of the continuous output, not every possible near-boundary decision pattern. Second, the argument uses the \url{pre_read} write input and one layer; \url{post_read} and multi-layer stacks are not covered. Numerically, on a repeated token, 80 steps give zero sign flips in coordinate increments, the maximum increment decreases from $9.03\times10^{-2}$ to $1.71\times10^{-3}$, and the measured contraction ratios lie in $[0.788,0.981]\subset(0,1)$.
+
+\subsection{The nonnegative one-hot write barrier}
+\label{sec:barrier}
+Let $\onehot_q\in\R^n$ be the one-hot vector with $(\onehot_q)_q=1$ and $(\onehot_q)_k=0$ for $k\neq q$. Given address vector $a$, gate $g$, and candidate $c$, define the gated write
+\[
+\mathrm{GW}(a,g,c;s)_k=(1-a_k g_k)s_k+a_k g_k c_k .
+\]
+The two results below are \emph{single-step} statements evaluated at an exactly one-hot state under forced hard projection; they do not by themselves assert a multi-step barrier for an unprojected soft state.
+\paragraph{Per-register form.}
+\begin{theorem}[Nonnegative write preserves one-hot argmax]
+\label{thm:per-register}
+Let $a,g,c\in\R^n$, $q\in\{1,\dots,n\}$, and assume
+\[
+a_k\ge0,\quad \sum_{k=1}^n a_k=1,\quad 0<g_k<1,\quad 0\le c_k<1\quad\text{for all }k.
+\]
+Then for every $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k<\mathrm{GW}(a,g,c;\onehot_q)_q.
+\]
+In particular, no one-step write can move the argmax from $q$ to any $q'\neq q$.
+\end{theorem}
+\begin{proof}
+For $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k=a_k g_k c_k,
+\]
+while
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_q=(1-a_q g_q)+a_q g_q c_q
+\ge 1-a_q g_q\ge 1-a_q .
+\]
+Since $a_k\ge0$ and $\sum_i a_i=1$, we have $a_k\le 1-a_q$. If $a_k=0$, the claim follows from the lower bound $1-a_q\ge a_k=0$ and strict positivity of the active coordinate. If $a_k>0$, then $g_k c_k<1$ and hence $a_k g_k c_k<a_k\le 1-a_q\le \mathrm{GW}(\onehot_q)_q$.
+\end{proof}
+
+\paragraph{Shared-scalar form without normalization.}
+In the full layer, the gate and candidate are shared across registers for each coordinate. In that setting the simplex condition can be dropped.
+
+\begin{theorem}[Shared-scalar barrier without $\sum a=1$]
+\label{thm:shared}
+Let $a\in\R^n$ and $g,c\in\R$ satisfy
+\[
+a_k\le 1\quad\text{for all }k,\qquad 0<g<1,\qquad 0\le c\le 1 .
+\]
+For every $q$ and every $k\neq q$,
+\[
+\mathrm{GW}(a,g,c;\onehot_q)_k<\mathrm{GW}(a,g,c;\onehot_q)_q.
+\]
+No lower bound $a_k\ge0$ and no normalization $\sum_k a_k=1$ are needed.
+\end{theorem}
+\begin{proof}
+The left-hand side is $a_k g c\le g c$. The diagonal entry is
+\[
+1-a_q g(1-c)\ge 1-g(1-c).
+\]
+Since $g c<1-g(1-c)$ is equivalent to $g<1$, the desired strict inequality follows.
+\end{proof}
+
+The Lean theorems are \url{onehot_nonneg_write_preserves_argmax}, \url{onehot_nonneg_flip_impossible}, and \url{onehot_shared_scalar_no_sum_no_flip}. Notice that the shared-scalar statement is not merely a corollary of the simplex theorem: it identifies a different mechanism, namely the shared gate/candidate together with the address upper bound $a_k\le1$.
+
+\paragraph{What happens over multiple steps.}
+The distinction between models matters here. Theorems~\ref{thm:per-register} and~\ref{thm:shared} are \emph{single-step} statements evaluated at an exactly one-hot state under forced hard projection; they do not assert that an unprojected soft state remains one-hot. In the \emph{forced one-hot probe}, the hard projection rebuilds the one-hot premise $\onehot_q$ after every step, so Theorem~\ref{thm:per-register} (or Theorem~\ref{thm:shared}) applies inductively: if the state is $\onehot_q$ before a step, it remains $\onehot_q$ after the step, for every input symbol and every sequence length. In the \emph{unprojected full layer} with \texttt{sigmoid} candidates, the written state is generally soft (for example, $[1,0]$ is sent to approximately $[0.775,0.225]$), so the premise ``state is exactly one-hot'' is no longer available at the next step. An explicit two-step counterexample to iteration is: start from $s_0=(1,0)$; at step~1 take $a=(1,0)$, $g=0.9$, $c=0$, giving $s_1=(0.1,0)$; at step~2 take $a=(0,1)$, $g=0.9$, $c=0.9$, giving $s_2=(0.1,0.81)$. Throughout, the state stays nonnegative, the addresses satisfy the simplex assumption, and the candidate stays in $[0,1]$, yet the argmax moves from coordinate~1 to coordinate~2. The state is no longer one-hot (and no longer sums to one), so the premise of the single-step theorem is gone and the argument does not iterate. Multi-step evolution of the unprojected soft state therefore remains open.
+
+\subsection{Alignment with the full \texttt{LedgeredLayer} and the \texttt{tanh} counterexample}
+\label{sec:alignment}
+The full layer's write update, Eq.~\eqref{eq:full-write}, has the same per-coordinate form as Eq.~\eqref{eq:ledger-write}: for fixed coordinate $d$, the gate $g_d$ and candidate $c_d$ are shared across registers, while the address $a_k$ varies across registers. A direct alignment script (\url{experiments/align_full_layer.py}) compares the implemented update with the shared-scalar formula on the actual layer: the maximum discrepancy is $5.96\times10^{-8}$, confirming the correspondence at floating-point precision.
+
+When the candidate activation is \texttt{sigmoid}, $c_d\in(0,1)$ and $g_d\in(0,1)$; since softmax satisfies $a_k\in(0,1)$, Theorem~\ref{thm:shared} applies coordinate-wise to the one-hot slice of the state. In 200 randomized full-layer trials with \texttt{cand\_bounds="sigmoid"}, the argmax changed in 0/200 trials; exact one-hot preservation, by contrast, held in 0/200 trials because the write is soft (e.g., $[1,0]\mapsto[0.775,0.225]$). This is exactly the distinction between ``argmax non-retreat'' and ``exact one-hot preservation.''
+
+The default \texttt{tanh} candidate lies outside the theorem: $c_d$ can be negative. A real full-layer counterexample is
+\[
+a\approx[0.9999999,\,10^{-7}],\quad g=0.952574,\quad c=-0.995055,
+\]
+acting on the two-register, two-coordinate state
+\[
+\begin{pmatrix}1&1\\0&0\end{pmatrix}
+\longmapsto
+\begin{pmatrix}-0.9004&-0.9004\\-9.5\times10^{-8}&-9.5\times10^{-8}\end{pmatrix},
+\]
+whose per-coordinate argmax changes from register $0$ to register $1$ in both coordinates. Thus the \texttt{tanh} model can bypass the one-step barrier through a negative candidate value. We keep \texttt{tanh} as the library default for backward compatibility with the reported baselines, and expose the \texttt{sigmoid} option explicitly via \texttt{--cand\_bounds\ sigmoid}.
+
+\subsection{Experiments on decoupled addresses, scalar control, and optimization budget}
+\label{sec:experiments}
+
+\paragraph{Forced one-hot probes.}
+In the first probe, states are evaluated with a one-hot success criterion; the probe uses $K=2$ scalar registers, $T_{\mathrm{train}}=8$, and 600 training steps. The criterion is $\arg\max(s)=\text{target}$, $\max(s)\ge0.95$, and $|\sum_k s_k-1|\le0.05$. With the nonnegative \texttt{sigmoid} candidate and a hard one-hot projection, all 8/8 tested configurations with a simplex write address collapse to the constant state $q_0$; increasing training to 3000 steps does not rescue the MLP or per-register variants.
+
+Decoupling the write address from the shared scalar architecture changes the picture only partially. With \texttt{--addr\_mode\ decoupled} and \texttt{--cand\_bounds\ sigmoid} under a forced one-hot write, the shared-scalar variants still collapse in 4/4 configurations at 600 steps (and at 3000 steps). With per-register addresses, success rates across five seeds are:
+\begin{itemize}[leftmargin=1.6em]
+\item linear + dense read: $2/5$ (seeds 2 and 4);
+\item linear + one-hot read: $0/5$;
+\item MLP + dense read: $3/5$ (seeds 2, 3, 4);
+\item MLP + one-hot read: $2/5$ (seeds 3 and 4).
+\end{itemize}
+Successful seeds also reach task accuracy $1.000$ at $T=64$. Diagnostics on representative successful runs show that the flip step can rely on a negative raw logit or on a strongly separated address: for linear+dense seed~2, the flip step has raw $[0.2574,0.7850]$ and write address $[0.9495,0.9655]$; for the MLP seed~2 run, raw $[0.0021,0.9974]$ and address $[1.0,1.0]$. The pre-projection raw states need not be exactly one-hot even when the one-hot readout is forced.
+
+\paragraph{Additional optimization budget does not rescue the failing seeds.}
+Starting from failing seeds in the per-register decoupled \texttt{sigmoid} probe, increasing training to 2000 steps rescues $0/13$ seeds, and changing the learning rate to $10^{-3}$ or $10^{-2}$ for 1200 steps rescues $0/12$ seeds. The failing seeds remain at loss $0.68$--$0.69$, close to the random-guess value $\log 2$. This does not prove that no solution exists; combined with the successful seeds, it shifts the explanation from ``not enough optimization steps'' toward a basin-of-attraction or landscape effect. A related seed split appears in MQAR at the default 800-step budget (\S\ref{sec:empirical-memory}), where ledger seed accuracy spans $0.123$--$0.944$; that task too is consistent with optimization landing in different basins rather than with a smooth budget curve.
+
+\paragraph{Scalar $\pm1$ control.}
+To isolate the direction of the nonnegative gate without a vector state, we use a single scalar state $s$ with a fixed readout whose logits are $[s,-s]$, so the target is encoded by sign. With five seeds and 600 steps:
+\begin{itemize}[leftmargin=1.6em]
+\item \texttt{tanh}: 5/5 seeds reach accuracy $1.000$ at $T=8,16,32,64$; the final loss $0.1269$ matches the fixed-margin lower bound $\log(1+e^{-2})$ for margin $1$, indicating that failure to improve is not a training-budget artifact;
+\item \texttt{sigmoid}: 5/5 seeds remain locked at $s=+1$, with accuracy near $0.50$. Indeed, at $s=+1$, the raw update is $1-g(1-c)>1-g>0$, so $+1$ is an absorbing boundary and one step cannot cross to the negative side.
+\end{itemize}
+This scalar control confirms the direction of the barrier on the smallest possible domain.
+
+\paragraph{Preliminary toy evidence for the positive direction.}
+We record, without turning it into a theorem, the toy toggle experiment used to motivate L2b/L3: one layer, one register, $d_{\mathrm{model}}=16$, 2 heads, 400 steps, batch 64, $T_{\mathrm{train}}=8$, AdamW with learning rate $2\times10^{-3}$. At $T=8/16/32/64$, \url{pre_read+linear} obtains $0.864/0.682/0.590/0.544$ and \url{pre_read+mlp} obtains $0.799/0.657/0.579/0.540$; \url{post_read+linear} obtains $1.000/0.995/0.830/0.662$, while \url{post_read+mlp} obtains $1.000$ at all tested lengths and remains $1.000$ at $T=256$. The \url{post_read+linear} result also prevents a stronger claim that a linear write head cannot fit the task: it fits the training length in this toy, even though it degrades under extrapolation. The \url{post_read+mlp} curve is supporting evidence for the L3 construction direction, not a finite-$T$ approximation theorem: the LayerNorm treatment, the GELU interpolation error, the error recursion, and a row-by-row weight construction are not closed.
+
+\subsection{Finite certificates for two forced-one-hot solutions}
+\label{sec:certificates}
+Random-seed accuracy on a test distribution is not a proof that a controller implements the intended automaton on all sequences. For the forced one-hot probe, however, all-sequence correctness reduces to four local transitions. If the hard-projected next state is $\onehot_{\arg\max\,\mathrm{raw}(q,t)}$ and
+\[
+\arg\max\,\mathrm{raw}(q,t)=\delta(q,t)\qquad\text{for all }(q,t)\in\{0,1\}^2,
+\]
+then induction on the input word immediately gives $\onehot_{\delta^*(q_0,w)}$ for every word $w$.
+
+Two trained configurations are stored as JSON weight certificates and verified by \url{experiments/transition_certificate.py}:
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Configuration & Params & Four transitions & $T=1..8$ positions & Errors \\
+\midrule
+\texttt{linear+shared}, \texttt{tanh}, seed 0 & 27 & 4/4 & 3586 & 0 \\
+\texttt{linear+per-register}, decoupled, \texttt{sigmoid}, seed 2 & 37 & 4/4 & 3586 & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Finite certificates for forced one-hot toggle controllers. Both use dense read, softmax/decoupled address, 600 training steps, and a hard one-hot forward projection. The four transitions are $(q,t)$ for $q,t\in\{0,1\}$; the exhaustive check covers all sequences through length 8.}
+\label{tab:certificates}
+\end{table}
+
+The first certificate uses a \texttt{tanh} candidate and a shared scalar mode; its raw logits at the flip step include $[-0.8115,-0.0647]$, illustrating the sign route around the nonnegative barrier. The second uses a decoupled per-register address with \texttt{sigmoid}; its flip-step raw logits are $[0.2574,0.7850]$. Because this second certificate also uses a nonnegative \texttt{sigmoid} candidate, it shows explicitly that the one-step barrier is not caused by nonnegativity alone: it is the combination of nonnegative candidates with simplex address constraints or shared-scalar gating that creates the obstruction. The checker also adds a pure-standard-library verification mode, \texttt{--verify-json}, which does not import PyTorch and does not retrain. Running it under \texttt{python -S} (site-packages disabled) reproduces both certificates with 4/4 transitions, zero errors over 3586 positions, the parameter counts 27 and 37, and maximum deviations $4.79\times10^{-7}$ and $4.36\times10^{-7}$ from the stored records. The certificates establish all-sequence correctness for these two concrete weight configurations only; they are not a claim about every seed or every architecture.
+
+\subsection{Summary of the expressivity boundary}
+\label{sec:boundary-table}
+Tables~\ref{tab:formal-boundary} and~\ref{tab:numerical-boundary} collect the complete picture, separating formalized/analytic results from numerical experiments.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.35\linewidth}p{0.30\linewidth}@{}}
+\toprule
+Setting & Conclusion & Evidence \\
+\midrule
+Linearized $s_t=Ds_{t-1}+Bx_t$ & cannot simulate 2-state toggle & Lean: linear toggle obstruction; exact rational exhaustion of 625 matrices \\
+Static + scalar ledger (linearized steady state) & $\defect(T)=\wedgep(q,k)+\wedgep(c,b)/(1-d)$ & Lean: scalar wedge law; rational checks \\
+Two-register reciprocal read/write & $\defect=\det(B)(D_{12}-D_{21})/\det(I-D)$; symmetric $D$ or singular $B$ gives no direction & Lean: two-register wedge law and no-go theorems \\
+$n$-channel, $A=A\T$, $C=B\T$ & $\skewop(T)=B\T M(D-D\T)M\T B$; rank-one $B$ gives no direction & Lean: $n$-channel skew law and rank-one no-go \\
+Full single layer, \url{pre_read}, repeated token & output converges; no exact toggle; asymptotic argmax boundary not excluded & paper proof (Lemma~\ref{lem:static-attn}, Proposition~\ref{prop:l2a}) + numerical check \\
+One-hot, nonnegative, forced projection, per-register simplex address & single-step under hard projection: argmax cannot flip; induction applies only because projection restores the one-hot premise & Lean: per-register barrier; 8/8 configurations constant $q_0$ \\
+One-hot, nonnegative, forced projection, shared scalar address $a_k\le1$ & single-step under hard projection: argmax cannot flip even without $\sum a=1$ & Lean: shared-scalar barrier \\
+\bottomrule
+\end{tabular}
+\caption{Formalized and analytic expressivity boundary. ``Lean'' denotes a machine-checked theorem; ``paper proof'' denotes a proof in this manuscript not formalized in Lean. Full Lean identifier names appear in the surrounding text and in the artifact repository.}
+\label{tab:formal-boundary}
+\end{table}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.35\linewidth}p{0.30\linewidth}@{}}
+\toprule
+Setting & Conclusion & Evidence \\
+\midrule
+Full \texttt{LedgeredLayer}, \texttt{sigmoid}, one-hot slice & argmax preserved in 200/200 trials; state becomes soft, exact one-hot 0/200 & alignment error $5.96\times10^{-8}$; alignment script \\
+Full \texttt{LedgeredLayer}, default \texttt{tanh} & single-step flip is possible & explicit layer counterexample ($c=-0.995055$) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, per-register, \textbf{linear} & numerical solutions exist; four-transition certificate exists for seed~2 & linear+dense 2/5 (seed~2 certified); linear+one-hot 0/5; budget scan 0/13, 0/12 (linear+MLP combined) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, per-register, \textbf{MLP} & numerical solutions on the test distribution only; no four-transition certificate yet & MLP+dense 3/5; MLP+one-hot 2/5; budget scan 0/13, 0/12 (linear+MLP combined) \\
+Decoupled address, \texttt{sigmoid}, forced one-hot, shared scalar & still collapses to constant $q_0$ & 4/4 configurations at 600/3000 steps; Lean shared theorem \\
+\texttt{tanh}+straight-through, forced one-hot, shared/linear & solutions exist; optimization unstable & linear+shared 3/10 dense, 1/10 one-hot; negative raw diagnostics \\
+Single scalar $\pm1$ control & \texttt{tanh}: 5/5 solve to $T=64$; \texttt{sigmoid}: 5/5 locked at $+1$ & fixed-margin loss $0.1269$; absorbing-state calculation \\
+\url{post_read}+linear, toy toggle & fits training length, degrades under extrapolation & toy only: $1.000$ at $T=8$, $0.662$ at $T=64$ \\
+\url{post_read}+MLP (L3 sketch) & construction sketch + toy support; no finite-$T$ $\varepsilon$-approximation theorem & $1.000$ through $T=256$ in toy; proof not closed \\
+Pure feed-forward softmax Transformer lower bound & open & no proof in this work \\
+\bottomrule
+\end{tabular}
+\caption{Numerical and experimental expressivity boundary. Seed counts and ``toy'' denote finite numerical experiments, not universal claims. The four-transition certificate covers the linear decoupled configuration only; MLP decoupled solutions have not yet been certified.}
+\label{tab:numerical-boundary}
+\end{table}
+
+\section{Empirical Probes: State Tracking, Memory, Scaling, and Sampling Stability}
+\label{sec:empirical}
+
+This section reports the small-scale empirical program that accompanies the theory. It is not a large-scale benchmark study; its purpose is to make the behavior of concrete default configurations auditable, including negative results, and to separate what a model can occasionally sample from what it can reproduce stably. All experiments use the reference \texttt{LedgeredLayer} implementation and the unmodified task scripts unless stated otherwise. Results below are means over ten seeds (0--9) with 95\% $t$-confidence intervals (degrees of freedom 9, $t_{\mathrm{crit}}=2.262157$) unless noted.
+
+\subsection{Protocol and scope}
+\label{sec:empirical-protocol}
+The main configurations are summarized in Table~\ref{tab:empirical-setup}. The state-tracking task (exp1) uses S5 word-problem labels with 120 classes and a per-position 120-way output head; the model receives no position-by-position teacher input beyond the task tokens, and the readout at each position is a direct 120-class distribution. MQAR (exp2) uses 16 key--value pairs and 8 queries. The scaling task (exp4) is a synthetic hidden-state language with a next-token objective. The CPU host is an AMD Ryzen 7 4700U (8 logical cores); GPU replication uses one NVIDIA A100-PCIE-40GB (40\,960\,MiB) with torch 2.5.1+cu124. The GPU port changes only device placement and vectorizes the owner bookkeeping; an equivalence check on the same batch gives maximum logit/loss/gradient differences at the $10^{-7}$ level and zero difference between the original GPU loop and the vectorized owner version. Default GPU reruns of exp2, exp3, and exp4 agree with CPU at archived precision, while exp1 has small random-number differences with overlapping confidence intervals. The compact scripts, figures, and summary files supporting this section are included in the v0.4 empirical snapshot; full per-seed logs, checkpoint manifests, and per-round reports are archived in the companion experiment farm and will be deposited in a public archive upon acceptance (the artifact map records paths and identifiers). All empirical ledger models below use the default \url{pre_read} write input, the linear write controller, and the \texttt{tanh} candidate; no experiment in this section uses \url{post_read} or \texttt{sigmoid}. The transformer baseline adds a learned absolute positional embedding of dimension $d_{\mathrm{model}}$ to the token embeddings, implemented as \texttt{nn.Embedding(4096,} $d_{\mathrm{model}}$\texttt{)} and covering all evaluated positions up to $T=96$; the ledgered layer has no positional embedding.
+
+\paragraph{Relation to the theory.} We do not claim a formal causal link between the one-step nonnegative-write barrier of \S\ref{sec:barrier} and the empirical sampling cliff below. The theorems concern the linearized steady state and forced one-hot projections, whereas the trained models are soft, multi-layer, and optimized by SGD. The empirical diagnostic can be read as an operational echo of the same question---how far into a sequence a nearly deterministic state can be maintained---but the data here do not establish that the barrier causes the cliff. The two halves are linked by design motivation and are evaluated separately with their own evidence labels.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{0.25\linewidth}ccp{0.32\linewidth}@{}}
+\toprule
+Task / configuration & Ledger params & Transformer params & Training and evaluation \\
+\midrule
+exp1 S5 state tracking, $T_{\mathrm{train}}=32$ & 197,008 & 420,152 & 3 layers, $d_{\mathrm{model}}=64$, 4 heads, 8 registers; 600 steps, batch 64, lr $10^{-3}$; T\_eval 32/48/64/96 \\
+exp1 S5 state tracking, $T_{\mathrm{train}}=96$ & 197,008 & 420,152 & Same defaults except $T_{\mathrm{train}}=96$; 600 steps (3$\times$ training tokens) \\
+exp2 MQAR & 134,352 & 370,496 & 2 layers, $d_{\mathrm{model}}=64$, 8 registers; 800 or 4000 steps, batch 32, lr $10^{-3}$; 16 pairs, 8 queries \\
+exp4 synthetic scaling & 190,241 & 413,385 & 3 layers, $d_{\mathrm{model}}=64$, 8 registers; 400 steps, batch 32, $T=64$, lr $10^{-3}$; 806,400 tokens per seed \\
+\midrule
+\multicolumn{4}{@{}p{0.97\linewidth}@{}}{\footnotesize Shared model settings in every \S\ref{sec:empirical} run: ledger uses \url{pre_read} write input, linear write controller, and \texttt{tanh} candidate; transformer uses a learned absolute positional embedding \texttt{nn.Embedding(4096,} $d_{\mathrm{model}}$\texttt{)}.} \\
+\bottomrule
+\end{tabular}
+\caption{Empirical configurations. Ledger and transformer are not parameter-matched in exp1 or exp4; exp1 parameter-matched and depth controls are reported separately. Every \S\ref{sec:empirical} ledger run uses \url{pre_read} write input, linear write controller, and \texttt{tanh} candidate, while every transformer uses a learned absolute positional embedding; no \url{post_read} or \texttt{sigmoid} run appears in this section. The $T_{\mathrm{train}}=96$ run keeps 600 steps, so its total training-token count is three times that of $T_{\mathrm{train}}=32$; it is not a same-token-budget comparison.}
+\label{tab:empirical-setup}
+\end{table}
+
+\subsection{Default-budget state tracking and controls}
+\label{sec:empirical-state}
+At the default budget (600 steps, $T_{\mathrm{train}}=32$), the ledger trails the transformer at every evaluation length and neither model extrapolates (Table~\ref{tab:state-tracking}). The paired ledger-minus-transformer differences are negative for all 10 seeds at each length (mean differences $-0.246$, $-0.162$, $-0.123$, and $-0.083$ at $T=32,48,64,96$). GPU replication gives the same picture (ledger $0.3154/0.2124/0.1615/0.1096$, transformer $0.5534/0.3710/0.2818/0.1895$).
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & $T=32$ & $T=48$ & $T=64$ & $T=96$ \\
+\midrule
+ledger & $0.3068\pm0.0154$ & $0.2098\pm0.0101$ & $0.1584\pm0.0085$ & $0.1082\pm0.0055$ \\
+transformer & $0.5528\pm0.0133$ & $0.3715\pm0.0045$ & $0.2816\pm0.0065$ & $0.1913\pm0.0036$ \\
+\bottomrule
+\end{tabular}
+\caption{Greedy per-position accuracy at the default $T_{\mathrm{train}}=32$ CPU budget (mean $\pm$ 95\% $t$-CI, 10 seeds). Ledger and transformer are not parameter-matched.}
+\label{tab:state-tracking}
+\end{table}
+
+Three controls sharpen the default-budget comparison without changing the model family.
+\emph{Parameter matching.} Keeping three layers and changing only width, a widened ledger ($d_{\mathrm{model}}=96$, 433,680 parameters) reaches $0.3281/0.2207/0.1664/0.1143$ at $T=32/48/64/96$, while a narrowed transformer ($d_{\mathrm{model}}=36$, 200,100 parameters) reaches $0.4560/0.3039/0.2293/0.1563$. The widened ledger gains only $0.006$--$0.021$ over the default ledger with paired intervals including zero, and still trails the narrowed transformer at every length by $0.042$--$0.128$. More strongly, the widened ledger has 433,680 parameters---3.2\% \emph{more} than the default transformer's 420,152---and still trails the default transformer at every length by $0.077$--$0.225$. Thus the default gap is not explained by the ledger having fewer parameters than the transformer; parameter count alone does not rescue the architecture.
+\emph{Depth.} In a separate depth control run entirely on the GPU (all three ledger depths on the same device), at fixed width $d_{\mathrm{model}}=64$, shallower ledgers are worse: at $T=32$, one layer (71,040 parameters) gets $0.1496\pm0.0091$ and two layers (134,024 parameters) get $0.2438\pm0.0120$, below the three-layer GPU ledger's $0.3154\pm0.0145$ (the CPU default three-layer value is $0.3068\pm0.0154$, giving the same ordering). This is a depth control, not a parameter-matching control, and the comparison does not pool CPU and GPU numbers.
+\emph{Training budget.} The state-tracking task is far from saturated at 600 steps: this is why we treat the $T_{\mathrm{train}}=96$ comparison below as a fixed-budget probe, not as evidence that longer optimization cannot help.
+
+\subsection{Memory and scaling probes}
+\label{sec:empirical-memory}
+\paragraph{MQAR is training-budget limited at the default budget.}
+At 800 steps, the ledger mean accuracy is $0.6204\pm0.2517$ (seed range $0.123$--$0.944$) and the transformer is $0.1252\pm0.0090$; the transformer has not learned the task at this budget, so this comparison is not informative about architecture. At 4000 steps, all ten ledger seeds reach $0.9999\pm0.0002$ (one seed at $0.999$, nine at $1.000$) and all ten transformer seeds reach $1.0000\pm0.0000$. The earlier seed dispersion and the transformer's low score are therefore budget effects in this setup, and the ceiling result at 4000 steps cannot distinguish the two architectures. The wide ledger seed range at 800 steps echoes the seed-split behavior of the one-hot probes in \S\ref{sec:experiments}: both are consistent with optimization reaching different basins on different seeds, rather than a smooth dependence on budget alone.
+
+\paragraph{Scaling is numerically close under same tokens, with a FLOP and wall-clock caveat.}
+In exp4 at 400 steps and 806,400 tokens per seed, final evaluation loss is $1.6393\pm0.0096$ for the ledger and $1.6439\pm0.0100$ for the transformer (perplexities $5.151\pm0.048$ and $5.176\pm0.051$). A matrix-multiply FLOP counter over forward, loss, and backward gives $991.36$\,GFLOPs for the ledger versus $848.40$\,GFLOPs for the transformer per 400-step run, a ratio of $1.1685\times$, within the $1.2\times$ budget of the original scaling check. Two seed-0 matched-FLOP points have the ledger slightly lower at equal budget: at the transformer's 400-step budget, ledger 342 steps gives loss $1.642$ versus transformer $1.648$; at the ledger's 400-step budget, transformer 467 steps (990.5\,GFLOPs) gives $1.656$ versus ledger $1.643$. These are small numerical differences on one seed pair, not a general efficiency claim: default batch-32 wall-clock on the A100 is $473.8$\,s for the ledger versus $14.5$\,s for the transformer (32.7$\times$ slower), and the FLOP counter excludes non-matrix operations. Two timing bases should not be mixed: dividing the 10-seed exp4 wall-clock by its 806,400 tokens gives 1,702 tok/s (ledger) and 55,656 tok/s (transformer), implying about 163\,h and 4.99\,h per $10^9$ tokens, a ratio of $55{,}656/1{,}702\approx32.7\times$; the separate short single-process throughput benchmark at default batch 32 gives 2,311 tok/s and 92,561 tok/s, implying about 120.2\,h and 3.0\,h, a ratio of $92{,}561/2{,}311\approx40.1\times$. The two throughput ratios therefore differ as well; they are not interchangeable. A possible reason is that the short benchmark omits some per-step training and optimizer overheads included in the exp4 wall-clock, but the archived data do not isolate this. The short benchmark is the archived throughput-benchmark estimate; either basis is far beyond the available window. A one-billion-token run was estimated but not started.
+
+\paragraph{Auxiliary sharpness and replication probes.}
+The full exp3 provenance/owner audit is outside the scope of this paper and is reported in the companion ledgered-transport manuscript and the archived provenance record; here we summarize only the evaluation-time temperature scan on the exp3 audit checkpoints (fixed default checkpoints). That scan changes write-address entropy monotonically as address temperature varies from 4.0 to 0.25 ($1.988\to0.586$ bits, write max weight $0.234\to0.782$), but the per-seed model-owner distribution remains a broad continuum (default per-seed range $0.070$--$0.992$; at temperature 0.25, $0.164$--$0.984$) rather than two discrete solutions. Address temperature 4.0 degrades task accuracy to $0.6297\pm0.0562$; gate temperature 0.5/2.0 has little effect on address one-hotness. Small-scale toggle/cycle/l2b/budget/scalar probes replicate on GPU in direction, and the budget scan rescues $0/13$ and $0/12$ failing seeds, matching the CPU record.
+
+\subsection{Sampling stability: pass@\texorpdfstring{$K$}{K}, G-Pass@\texorpdfstring{$k$}{k}, and mG-Pass@\texorpdfstring{$k$}{k}}
+\label{sec:empirical-sampling}
+Greedy accuracy and single-sample pass@$K$ can hide whether a correct answer is \emph{reliably} produced. We therefore evaluate the saved exp1 checkpoints on the fixed evaluation set (seed 20261222, 1024 sequences per length) with $n=256$ independent samples per unit, $K\in\{1,2,4,8,16,32,64,128\}$, and temperatures $1.0,0.7,1.5$ reported separately. The three units are: each position separately, the last position, and the whole sequence (all positions correct). At each position, samples are drawn from $\mathrm{softmax}(\mathrm{logits}/T)$; a whole sequence is one sample per position and is counted correct only if every position is correct.
+
+For a unit with $c$ correct samples out of $n$, define the strict G-Pass@$k$ and its tolerant version~\cite{gpassk}:
+\begin{equation}
+\mathrm{G\text{-}Pass@}k = \frac{\binom{c}{k}}{\binom{n}{k}},\qquad c<k\Rightarrow 0,
+\label{eq:gpassk}
+\end{equation}
+\begin{equation}
+\mathrm{G\text{-}Pass@}k_{\tau}
+ = \sum_{j=\lceil \tau k\rceil}^{c}\frac{\binom{c}{j}\binom{n-c}{k-j}}{\binom{n}{k}},
+\label{eq:gpassk-tau}
+\end{equation}
+with the sum zero when $\lceil\tau k\rceil>c$, and
+\begin{equation}
+\mathrm{mG\text{-}Pass@}k = 2\int_{0.5}^{1.0}\mathrm{G\text{-}Pass@}k_{\tau}\,d\tau,
+\label{eq:mgpassk}
+\end{equation}
+computed by the trapezoidal rule on $\tau=0.50,0.51,\ldots,1.00$ (51 points, endpoint weight 0.005, interior weight 0.01, times 2). The lower limit $\tau=0.5$ is a convention rather than a theorem-driven threshold: for each subset size $k$, Eq.~\eqref{eq:gpassk-tau} sums the hypergeometric probability that at least $\lceil \tau k\rceil$ of the $k$ selected samples are correct, out of the $n=256$ samples used for the estimate. Thus $\tau=0.5$ counts $k$-subsets that are at least half correct; it is not a majority of all $n=256$ sampled outputs. We keep this interval fixed across all comparisons, so it does not affect relative conclusions. As an upper-truncation sensitivity, restricting the same integral to $\tau\in[0.8,1.0]$ at $T_{\mathrm{train}}=96$, $T_{\mathrm{eval}}=96$, temperature 1.0, $K=128$ reduces the $t=0$ mG from $0.9746$ to $0.3751$ (ledger) and from $0.9962$ to $0.3962$ (transformer), while the last-position and whole-sequence values remain zero; the qualitative tail conclusion is unchanged. A full $[0,1]$ sensitivity is not reported because the archived per-$\tau$ arrays begin at $\tau=0.5$. We report $\tau=0.5,0.8,1.0$ and use $\tau_{\mathrm{small}}=1/256$ as a self-check: because $\lceil\tau_{\mathrm{small}}K\rceil=1$ for all tested $K\le128$, Eq.~\eqref{eq:gpassk-tau} must equal pass@$K$. The check reproduces the earlier pass@$K$ arrays to a maximum absolute difference of $5.55\times10^{-16}$ over 5,760 values, and re-evaluating all 20 $T_{\mathrm{train}}=32$ checkpoints with the common implementation reproduces the archived 320 per-configuration tensors (6,194,880 scalar values) with maximum absolute difference $0.0$.
+
+\paragraph{Relation to the per-position correctness probability.}
+These diagnostics can be read directly in terms of logits. exp1 is non-autoregressive: each position has its own 120-way softmax over the same task history, so for a fixed position and target class $y_t^*$, the single-sample correctness probability $p_t=\mathrm{softmax}(\mathrm{logits}_t/T)_{y_t^*}$ is determined by the logits alone. Conditional on $c\sim\mathrm{Binomial}(n,p_t)$, the usual pass@$K$ estimator $1-\binom{n-c}{K}/\binom{n}{K}$ is unbiased for $1-(1-p_t)^K$, and the strict estimator in Eq.~\eqref{eq:gpassk} is unbiased for $p_t^k$; mG-Pass integrates the corresponding binomial-tail function of $p_t$. Thus pass@$K$ and strict G-Pass@$k$ do not access hidden information beyond the logit-derived $p_t$: they estimate different moments of the same correctness-probability distribution across positions and checkpoints, up to finite-sample noise. The diagnostic value is precisely the contrast between low-order and high-order moments: when $p_t$ is close to $1$ both are high, whereas a small $p_t$ can leave pass@$K$ high while driving strict G-Pass@$k$ near zero, separating ``occasionally correct'' from ``stably correct.'' For a whole-sequence unit, independence across positions gives $p_{\mathrm{seq}}=\prod_{t}p_{t,y_t^{*}}$ for the target path, and the same moment reading applies. Across 10 seeds, one fixed evaluation set, multiple temperatures, and many $K$ values, the cross-seed CI boundary is an exploratory summary rather than a formal multiple-comparison-corrected change-point test.
+
+\paragraph{Baselines.}
+For one position with 120 classes, uniform single-sample correctness is $p=1/120$: the pass@$K$ uniform baseline is $1-(119/120)^K$ (equal to $0.6574$ at $K=128$), while the strict G-Pass@$k$ uniform baseline is $(1/120)^K$ (already $2.3\times10^{-17}$ at $K=8$). The tolerant G baseline is the corresponding binomial tail; the mG uniform baseline is obtained by the same quadrature. We also use a position-wise majority-class baseline: for each position $t$, predict the most frequent label in the fixed evaluation set. At $T=96$ this baseline is $0.5146$ at $t=0$, $0.2744$ at $t=1$, $0.0576$ at $t=7$, $0.0195$ at $t=15$, $0.0177$ on the last eight positions, $0.0156$ at the last position, and $0$ for the whole sequence. Pass@$K$ and G-Pass@$k$ are compared to their own uniform baselines, never to each other's; a pass@$K$ above the small majority baseline at $K\ge8$ is not by itself stable correctness because the uniform pass baseline is $0.0648$--$0.6574$ there.
+
+Table~\ref{tab:sampling-key} lists the key $T=96$, temperature 1.0, $K=128$ values. The pattern is that pass@$K$ can be high while strict G-Pass@$k$ and mG-Pass@$k$ are tiny or zero away from the earliest positions. For example, at $t=7$ the transformer has pass@$K=1.0000$ but strict G-Pass@$k=0.0406$ and mG$=0.8443$; at $t=15$ it has pass@$K=0.8947$, strict G$=0.0005$, and mG$=0.1492$. On the last eight positions and at the last position, strict G and mG are zero for both models while pass@$K$ is $0.6575$--$0.6654$, essentially the $K=128$ uniform pass baseline $0.6574$. The whole sequence is zero for all three metrics.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Unit & pass@$K$ & G$_{\tau=1}$ & mG & Majority \\
+\midrule
+ledger & $t=0$ & 1.0000 & 0.5021 & 0.9746 & 0.5146 \\
+ledger & $t=1$ & 1.0000 & 0.1932 & 0.9359 & 0.2744 \\
+ledger & $t=7$ & 0.9996 & 0.0000 & 0.0998 & 0.0576 \\
+ledger & $t=15$ & 0.7928 & 0.0000 & 0.0004 & 0.0195 \\
+ledger & early $0$--$15$ & 0.9464 & 0.0470 & 0.3174 & 0.1143 \\
+ledger & middle $16$--$87$ & 0.6611 & 0.0000 & 0.0000 & 0.0162 \\
+ledger & late (last 8) & 0.6580 & 0.0000 & 0.0000 & 0.0177 \\
+ledger & last position & 0.6651 & 0.0000 & 0.0000 & 0.0156 \\
+ledger & whole sequence & 0.0000 & 0.0000 & 0.0000 & 0.0000 \\
+\midrule
+transformer & $t=0$ & 1.0000 & 0.7207 & 0.9962 & 0.5146 \\
+transformer & $t=1$ & 1.0000 & 0.5682 & 0.9924 & 0.2744 \\
+transformer & $t=7$ & 1.0000 & 0.0406 & 0.8443 & 0.0576 \\
+transformer & $t=15$ & 0.8947 & 0.0005 & 0.1492 & 0.0195 \\
+transformer & early $0$--$15$ & 0.9817 & 0.1533 & 0.6873 & 0.1143 \\
+transformer & middle $16$--$87$ & 0.6697 & 0.0000 & 0.0039 & 0.0162 \\
+transformer & late (last 8) & 0.6575 & 0.0000 & 0.0000 & 0.0177 \\
+transformer & last position & 0.6654 & 0.0000 & 0.0000 & 0.0156 \\
+transformer & whole sequence & 0.0000 & 0.0000 & 0.0000 & 0.0000 \\
+\bottomrule
+\end{tabular}
+\caption{Sampling at $T_{\mathrm{train}}=96$, $T_{\mathrm{eval}}=96$, temperature 1.0, $K=128$, $n=256$ (means over 10 seeds; full CIs in the archived CSVs). ``Majority'' is the position-wise majority-class baseline. Pass@$K$ at the last positions is close to the uniform pass baseline $0.6574$, while strict G-Pass@$k$ and mG-Pass@$k$ are zero there.}
+\label{tab:sampling-key}
+\end{table}
+
+\paragraph{Where does the signal disappear?}
+We call a position CI-significant when the lower endpoint of its 95\% confidence interval exceeds the position-wise majority-class baseline. Table~\ref{tab:disappearance-t96} reports the latest CI-significant position for $K\ge8$ at $T_{\mathrm{eval}}=96$ separately for each model and temperature, together with the per-seed range at $K=8$ of the latest above-baseline position. At temperature 1.0, the strict-G CI boundary (written $T_{\mathrm{train}}=32\to96$) is $t=6\to5$ for the ledger versus $t=18\to16$ for the transformer; mG is $t=9\to7$ versus $t=22\to19$. At temperature 0.7 the ledger is $t=8\to7$ strict G and $t=11\to10$ mG, versus $t=22\to19$ and $t=24\to20$ for the transformer. At temperature 1.5 the ledger has $t=1\to$ none for strict G and $t=6\to5$ for mG: at $T_{\mathrm{train}}=96$ no position has a cross-seed 95\% lower bound above baseline, although individual ledger seeds still exceed baseline through $t=6$--$8$ (strict G) and $t=7$--$8$ (mG). The gap between the CI and per-seed summaries grows with temperature: at $T_{\mathrm{train}}=96$ the strict-G gap is 4--5 positions at temperature 1.0, 3--5 at 0.7, and 6--8 at 1.5, where the CI side disappears entirely. This is a third instance of the seed-splitting seen in the one-hot probes of \S\ref{sec:experiments} and the wide MQAR seed range of \S\ref{sec:empirical-memory}, consistent with optimization reaching different basins rather than a smooth dependence on a single parameter.
+
+The two summaries bracket the cliff rather than identify it exactly. The CI boundary uses the lower endpoint across seeds and is a conservative lower envelope; a single seed's latest above-baseline position is a maximum over 96 noisy positions and is therefore upward-biased. At temperature 1.0, $K=8$, $T_{\mathrm{train}}=96$, the observed bracket is $[5,\,9\text{--}10]$ for the ledger and $[16,\,20\text{--}23]$ for the transformer; the width is a measure of cross-seed dispersion, not an interval estimate. The last two columns of Table~\ref{tab:disappearance-t96} give the full $T_{\mathrm{train}}=32\to96$ per-seed ranges, and Figure~\ref{fig:strictg} shows the cliff shape directly at $K=8$, temperature 1.0. Naively pooling all four evaluation lengths and all three temperatures gives $t=22\to20$ for strict G and $t=24\to21$ for mG; that pooled edge is set by the transformer at temperature 0.7 and is not a per-model boundary. We mention it only to flag the pooling trap; it should not be used as a ledger summary. Raising $T_{\mathrm{train}}$ from 32 to 96 yields an observed boundary that moves earlier rather than later, but because early accuracy also degrades, neither this movement nor the absence of tail signal can be attributed to training length (see \S\ref{sec:empirical-train96}). (If $K=1$ single-sample accuracy is included, the pooled latest moves from 28 to 23; it is not a repeated-sampling stability measure.)
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_strict_g_vs_t.pdf}
+\caption{Strict G-Pass@$k$ vs.\ position $t$ at $T_{\mathrm{eval}}=96$, temperature 1.0, $K=8$, for $T_{\mathrm{train}}=32$ (solid) and $T_{\mathrm{train}}=96$ (dashed). Lines are means over 10 seeds; shaded bands are 95\% $t$-confidence intervals; the dotted curve is the position-wise majority-class baseline. The stable signal collapses near the start, and the longer-training run is shifted slightly earlier rather than later.}
+\label{fig:strictg}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}clcccc@{}}
+\toprule
+Temperature & Model & \multicolumn{2}{c}{CI boundary ($T_{\mathrm{train}}$ 32 $\to$ 96)} & \multicolumn{2}{c}{Per-seed range ($K=8$, 32 $\to$ 96)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}
+ & & Strict G & mG & Strict G & mG \\
+\midrule
+1.0 & ledger & $t=6\to5$ & $t=9\to7$ & $10$--$14\to9$--$10$ & $10$--$14\to10$ \\
+1.0 & transformer & $t=18\to16$ & $t=22\to19$ & $22$--$26\to20$--$23$ & $22$--$26\to20$--$23$ \\
+0.7 & ledger & $t=8\to7$ & $t=11\to10$ & $12$--$16\to10$--$12$ & $12$--$16\to10$--$13$ \\
+0.7 & transformer & $t=22\to19$ & $t=24\to20$ & $24$--$26\to20$--$25$ & $24$--$27\to20$--$25$ \\
+1.5 & ledger & $t=1\to$ none & $t=6\to5$ & $8$--$10\to6$--$8$ & $8$--$10\to7$--$8$ \\
+1.5 & transformer & $t=10\to9$ & $t=18\to16$ & $19$--$23\to17$--$20$ & $19$--$23\to17$--$20$ \\
+\bottomrule
+\end{tabular}
+\caption{Latest position $t$ whose cross-seed 95\% CI lower bound exceeds the position-wise majority baseline, for $K\ge8$, at $T_{\mathrm{eval}}=96$ (middle columns), and the per-seed range at $K=8$ of the latest $t$ with that seed's metric above baseline (right columns). Values are $T_{\mathrm{train}}=32\to96$. ``None'' means no position with a CI lower bound above baseline, not zero individual-seed signal. A single-seed latest position is a maximum over 96 noisy positions and is upward-biased, whereas the CI boundary is a conservative lower envelope; the two bracket the cliff rather than estimate it exactly. Identical strict-G and mG ranges in a row reflect shared minima/maxima over the 10 seeds, not identical per-seed lists (e.g.\ $T_{\mathrm{train}}=96$, temperature 1.0, transformer seed 6: strict G $22$, mG $23$). Earlier disappearance means the longer-training run is not better in the tail.}
+\label{tab:disappearance-t96}
+\end{table}
+
+\paragraph{Tail, last position, and whole sequence.}
+At $T_{\mathrm{train}}=96$, on the last eight positions, strict G-Pass@$k$ and mG-Pass@$k$ are below the majority baseline in all 192 model$\times$length$\times$temperature$\times K$ cells (0/192 have mean above baseline, 0/192 have CI lower bound above baseline, and 192/192 have CI upper bound below baseline); the $K\ge8$ subset is 0/120, 0/120, and 120/120. The same counts hold at the last position, and ledger and transformer each contribute 96/96 cells below baseline. For reference, at $T_{\mathrm{train}}=32$ the last-position counts are the same (192/192 below), and the late last-eight counts are 3/192 above by mean (2/192 by CI) and 188/192 with CI upper bound below; the three mean exceptions are transformer $K=1$ cells, not repeated-sampling stability. On pass@$K$, the comparison must use the uniform pass baseline: at $T_{\mathrm{train}}=96$ and $K\ge8$, the last-eight cells have 59/120 CI lower bounds above, 50/120 overlapping, and 11/120 below the uniform baseline, while the last-position cells have 23/66/31. Thus ``no stable signal'' is not ``no signal'': the tail is not pure noise, but occasional passes above the uniform baseline are not repeatable (strict G and mG are at or below the majority baseline). The whole sequence is exactly zero for pass@$K$, strict G, and mG in all 192 configuration cells per metric at $T_{\mathrm{train}}=96$; at $T_{\mathrm{train}}=32$ the largest whole-sequence pass@$K$ mean is $6.17\times10^{-4}$ (transformer, $T=32$, temperature 0.7, $K=128$, CI contains zero), with G/mG at the $10^{-5}$ level.
+
+\paragraph{Soft-register diagnostic on the cliff checkpoints.}
+To test whether the sampling cliff coincides with state softening, we ran one forward pass (no training) over the 20 archived ledger checkpoints on the fixed 1024-sequence evaluation set at $T_{\mathrm{eval}}=96$, recording the read-address distribution $p_t$, the write-address distribution $a_t$, and the register state at each position, averaged over the batch and three layers. On the 10-seed mean, normalized read-address entropy $H(p_t)/\log_2 K$ ($K=8$) starts at $1.0$ at $t=0$ (all registers zero, uniform read), has an early local low at $t=8$ for $T_{\mathrm{train}}=32$ (essentially tied with $t=7$; $0.67$) and at $t=5$ for $T_{\mathrm{train}}=96$ ($0.77$), then rises; for $T_{\mathrm{train}}=32$ the global mean-curve minimum is later, at $t=45$ ($0.598$). Read max weight has early maxima at $t=7$ ($0.48$) and $t=5$ ($0.39$). The early read-entropy low coincides with the CI boundary for $T_{\mathrm{train}}=96$ ($t=5$ versus $t=5$; median per-seed read peak $4.5$), whereas for $T_{\mathrm{train}}=32$ the mean-curve early low ($t=8$, near the CI boundary $t=6$) is 13 positions earlier than the median per-seed read peak ($t=21$), so the agreement there is an averaging artifact rather than typical-seed behavior. A plausible but untested reading of the U-shape is that reads start uniform because registers are zero, concentrate as registers differentiate, and rebound once differentiation saturates or the read head loses localization; under that reading the cliff would reflect saturated differentiation rather than signal depletion, so we flag it only as a hypothesis. The registers are not probability-simplex points: candidates are \texttt{tanh}-bounded, and 44--56\% of all coordinates are negative (negative mass share $0.45$--$0.55$) at every position. The mean per-register L1 norm grows from about $3.0$--$3.2$ to about $41$, while the scale-invariant concentration deficit $2(1-\max_d|r_d|/\|r\|_1)$ stays $1.92$--$1.95$ on a $0$--$2$ scale (equal magnitudes would give $2(1-1/64)=1.969$). Thus the registers remain signed and close to uniform magnitude in absolute value; they never approach a nonnegative one-hot, and the one-hot analysis of \S\ref{sec:alignment} does not describe them. Write-address entropy rises after a shallow dip near $t\approx3$ (normalized $0.48/0.56\to0.76/0.81$ by $t=30$). Per-seed read-peak positions are widely dispersed ($T_{\mathrm{train}}=96$: $1$--$34$, median $4.5$; $T_{\mathrm{train}}=32$: $5$--$57$, median $21$), another manifestation of the seed splitting noted above. Thus the diagnostic gives at most a partial, run-specific alignment---read concentration peaks near the CI boundary for $T_{\mathrm{train}}=96$ and softens afterward---but does not support a sharp state-softening cliff, nor a causal link to \S\ref{sec:alignment}. We report it as a descriptive, largely negative result.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_soft_registers.pdf}
+\caption{Soft-register diagnostic on the 20 archived ledger checkpoints at $T_{\mathrm{eval}}=96$ (one forward pass each on the fixed evaluation set; means over 10 seeds, shaded bands are 95\% $t$-CI). Left: read max weight $\max_k p_{t,k}$, with early maxima at $t=7$ ($T_{\mathrm{train}}=32$, blue dotted) and $t=5$ ($T_{\mathrm{train}}=96$, red dotted). Middle: normalized write-address entropy. Right: scale-invariant register concentration deficit $2(1-\max_d|r_d|/\|r\|_1)$ ($0$ = one coordinate dominates, $1.969$ = equal magnitudes). Registers are signed (\texttt{tanh} candidates; negative mass share about $0.50$ throughout) and never approach a nonnegative one-hot. Read concentration peaks near the CI boundary for $T_{\mathrm{train}}=96$ and then softens; writes soften and register geometry drifts gradually, without a sharp cliff.}
+\label{fig:softreg}
+\end{figure}
+
+\paragraph{Write contraction, effective memory, and cross-register dispersion.}
+The soft-register pass leaves open how strongly each write overwrites a register and whether registers share a common direction. We therefore ran a second zero-training pass over the same 20 ledger checkpoints, one forward each on the fixed 1024-sequence evaluation set at $T=96$; the scripts and seed-level curves are listed in the artifact map. The pass recomputes read-address entropy and max read weight and matches the earlier soft-register curves to maximum absolute differences $2.5\times10^{-7}$, $9.1\times10^{-8}$, and $7.0\times10^{-8}$ for $H(p_t)$, $H(p_t)/\log_2 K$, and $\max_k p_{t,k}$. Updates are read-before-write, so reads at $t$ see the state written through $t-1$; register statistics below are evaluated after the write at $t$.
+
+At each position and layer we record $a_k$, $g_d$, $w_{k,d}=a_k g_d$, and the register state, aggregate over the batch (1024 sequences), and average over layers before taking 10-seed means with 95\% $t$-CIs. The write gate is moderate with an upper tail: its mean is $0.54$--$0.59$ ($T_{\mathrm{train}}=32$) and $0.53$--$0.56$ ($T_{\mathrm{train}}=96$), its median $0.54$--$0.62$ and $0.53$--$0.59$, and its 90th percentile $0.88$--$0.91$ and $0.87$--$0.90$. The mean write address is identically $1/K=0.125$ by softmax normalization, but its median rises from $0.045$/$0.063$ at $t=0$ to $0.088$/$0.105$ at $t=95$, while the mean maximum address weight falls from $0.59$/$0.57$ to $0.36$/$0.31$; writes therefore become less concentrated. The contraction factor has mean $0.068\to0.073$ ($T_{\mathrm{train}}=32$) and $0.066\to0.070$ ($T_{\mathrm{train}}=96$), median $0.021\to0.047$ and $0.022\to0.049$, and 10th--90th percentile $0.002$--$0.19$ and $0.002$--$0.19$ at $t=0$, narrowing to $0.007$--$0.19$ and $0.012$--$0.16$ at $t=95$. Because the distribution is broad and skewed toward small values, the mean of $1/w$ is dominated by the lower tail (about $1.6\times10^3$ and $4.0\times10^2$ at $t=64$), whereas the median of $1/w$ is about $39$ for both. Thus $1/w$ is only an instantaneous scale, equal to an exponential memory length when $w$ is approximately constant.
+
+To measure memory without assuming constant $w$, we follow each state path backward from $t$ and multiply $(1-w_{s,k,d})$ until the retained influence falls to $1/2$ or $1/e$; paths that do not resolve within the available history are right-censored at $t+1$. At $t=64$, where 92\%/95\% of paths resolve, the mean half-life is 20.8 [18.1,23.5] ($T_{\mathrm{train}}=32$) and 18.8 [15.8,21.8] ($T_{\mathrm{train}}=96$) steps, and the $1/e$ lifetime is 25.6 [23.2,28.1] and 23.8 [21.0,26.6]. At $t=95$ they are 24.6 [20.5,28.8]/21.9 [17.2,26.5] and 30.4 [26.5,34.2]/27.5 [23.0,32.0]. Early positions are heavily censored (3\%/3\% of paths resolve at $t=0$, 28\%/27\% at $t=8$), so early values are lower bounds.
+
+Finally, we compare dispersion across registers and across coordinates. Let $v_{\mathrm{reg}}$ be the variance over $k$ at fixed coordinate $d$, averaged over $d$ and batch, and $v_{\mathrm{coord}}$ the variance over $d$ at fixed register $k$, averaged over $k$ and batch; both are normalized by the mean-square register value. The normalized $v_{\mathrm{reg}}$ falls from $0.659$ [0.614,0.704] ($T_{\mathrm{train}}=32$) and $0.651$ [0.615,0.687] ($T_{\mathrm{train}}=96$) at $t=0$ to $0.132$ [0.080,0.183] and $0.122$ [0.054,0.190] at $t=95$, while normalized $v_{\mathrm{coord}}$ stays at $0.989$--$0.994$; their ratio falls from $0.67$/$0.66$ to $0.13$/$0.12$. Thus at finite horizon the registers are much closer to one another than coordinates are to one another, qualitatively consistent with the shared-target/no-target-difference reading of Proposition~\ref{prop:l2a}, but only weak support: a common fixed point does not force equal finite-step states when $w_{k,d}$ differs, and finite-step similarity would not prove a common fixed point.
+
+None of these curves shows an abrupt change at the CI boundaries ($t=5$/$6$) or the per-seed $K=8$ range ($9$--$10$ for $T_{\mathrm{train}}=96$): gate, address and contraction statistics vary smoothly, and the memory horizon grows gradually with position; early memory is censored. We report the write and dispersion profiles descriptively. Readout mixes all three layers, and explanations in terms of memory dynamics and readout are not mutually exclusive; the probe does not identify a mechanism for the cliff.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{fig_phase14_diagnostics.pdf}
+\caption{Zero-training write and register diagnostics on the same 20 checkpoints and fixed evaluation set as Figure~\ref{fig:softreg} (one forward pass each; means over 10 seeds, shaded bands 95\% $t$-CI). (a) Write contraction $w_{k,d}=a_k g_d$: mean (thick) and median (thin). (b) Backward product memory to $1/2$ (thick) and $1/e$ (thin); early positions are right-censored at $t+1$. (c) Normalized variance across registers at fixed coordinate (thick) versus across coordinates at fixed register (thin). (d) Ratio of the two normalized variances. The write and dispersion profiles change smoothly across the sampling boundary and do not identify a mechanism.}
+\label{fig:phase14diag}
+\end{figure}
+
+\subsection{Training length 32 versus 96: a fixed-budget probe}
+\label{sec:empirical-train96}
+To test whether the early disappearance is caused by training only on length 32, exp1 was retrained with $T_{\mathrm{train}}=96$ for seeds 0--9, changing only the default \texttt{--T\_train} value in the training script. Steps remain 600, batch 64, lr $10^{-3}$, and evaluation is on the same fixed set at $T=32/48/64/96$. The $T_{\mathrm{train}}=32$ greedy reference values used in this subsection come from a common re-evaluation of the archived checkpoints on this fixed 1024-sequence set, not from the training-time CPU numbers in Table~\ref{tab:state-tracking}; they differ from Table~\ref{tab:state-tracking} by $0.0062$ (ledger) and $0.0038$ (transformer), and from the GPU replication by $0.0024$ and $0.0044$. All comparisons within this subsection use this common re-evaluation. Total training tokens therefore triple from $1{,}228{,}800$ to $3{,}686{,}400$ per seed; this is not a same-token-budget control. Training loss decreases for both models and both training lengths (step-100 to step-600 mean): at $T_{\mathrm{train}}=32$, ledger $3.977\to2.980\pm0.059$ and transformer $3.713\to2.094\pm0.068$; at $T_{\mathrm{train}}=96$, ledger $4.553\to4.239\pm0.013$ and transformer $4.499\to3.982\pm0.019$. A rough consistency check treats the unlearned-position loss as $\log 120$ and asks how many positions would have to be learned to produce the observed mean: $T(1-L/\log 120)$. At step 600 this gives $12.08/32$ (ledger) and $18.00/32$ (transformer) for $T_{\mathrm{train}}=32$, versus $11.01/96$ (ledger) and $16.14/96$ (transformer) for $T_{\mathrm{train}}=96$. The loss-implied counts therefore do not track the two sampling summaries identically. For the transformer, $18.00\to16.14$ is close to the strict-G CI boundary $18\to16$ but below the per-seed cliffs $22$--$26\to20$--$23$; for the ledger, $12.08\to11.01$ falls inside the per-seed cliffs $10$--$14\to9$--$10$ and is about 6 positions above the CI boundary $6\to5$. The comparison is approximate: the loss heuristic treats any departure from random loss $\log 120$ as learning, and the sampling summaries are at temperature 1.0 and $K\ge 8$, so this is a heuristic count. The absolute count is roughly stable across a $3\times$ change in training length (ledger $12.08\to11.01$; transformer $18.00\to16.14$), rather than growing roughly in proportion to length; we record this difference without attributing it to a mechanism. It cannot be read as a converged count: the $T=96$ loss is still falling at step 600, so the unlearned-position loss is not uniform $\log 120$. The checkpoints are not collapsed: on the fixed set their greedy per-position accuracy still exceeds $1/120$ at every length. It is, however, lower than $T_{\mathrm{train}}=32$ in every model-by-length cell: ledger $0.3130\to0.2803$, $0.2100\to0.1882$, $0.1614\to0.1449$, $0.1100\to0.0989$ for $T=32,48,64,96$; transformer $0.5490\to0.5047$, $0.3703\to0.3400$, $0.2822\to0.2583$, $0.1874\to0.1724$. Greedy last-position accuracy is $0.0075$--$0.0104$ across the eight model-by-length values, and greedy whole-sequence accuracy is $0$.
+
+At the same time, the sampling boundary does not move later (Table~\ref{tab:disappearance-t96}), and the tail/last-position stability remains absent. Early-position numbers are also slightly lower, not higher: at $T=96$, temperature 1.0, $K=128$, ledger strict G at $t=0/t=1$ goes from $0.5766/0.2498$ to $0.5021/0.1932$, and transformer from $0.8027/0.6487$ to $0.7207/0.5682$; the early $0$--$15$ segment average for pass@$K$, strict G, and mG is lower in all 192 configuration cells. This last statement is about the segment average: at individual positions $t\le15$, the $T_{\mathrm{train}}=96$ run is higher in 239 pass@$K$ cells, 67 strict-G cells, and 35 mG cells, so one must not read the segment-average count as a monotone per-position statement. For ledger, even at $T_{\mathrm{train}}=96$, the $t=0$ strict-G mean at $K=128$ is $0.5021$ with CI $[0.4049,0.5992]$, which overlaps the majority baseline $0.5146$; the $t=1$ CI $[0.1429,0.2435]$ lies below the majority baseline $0.2744$. Transformer $t=0/t=1$ remain significantly above majority at $K=128$, but their means and intervals are lower than at $T_{\mathrm{train}}=32$. Because the $T_{\mathrm{train}}=96$ run degrades at $t=0$ and early positions as well as in all eight greedy model-by-length cells, the movement of the tail boundary cannot be attributed to training length: a model that loses significance even at $t=0$ has no diagnostic tail boundary, so this experiment is not a test of the length hypothesis and its only warranted reading is a fixed-budget null result at 600 steps and this scale.
+
+\paragraph{Optimization-budget caveat.}
+This experiment does not establish that longer training would not help. At step 600 the model is still improving: over the final 100 steps at $T=32$, greedy accuracy rises from $0.259$ to $0.282$ for ledger and from $0.471$ to $0.512$ for transformer, with comparable $T_{\mathrm{train}}=32$ gains ($0.023$ and $0.040$). In addition, the training loss averages over all positions, so at $T_{\mathrm{train}}=96$ each position receives roughly one third of the per-position gradient weight it receives at $T_{\mathrm{train}}=32$. Consistently, the degradation is not confined to the tail: at $T_{\mathrm{eval}}=96$, greedy accuracy on early positions $t=0$--$15$ drops from $0.6015$ to $0.5405$ (ledger) and from $0.9093$ to $0.8865$ (transformer). The appropriate conclusion is therefore conditional: \emph{at 600 steps and this model size, raising $T_{\mathrm{train}}$ to 96 does not produce stable signal in the tail or at the last position, and it does not prove that the tail is unlearnable with longer optimization or different weighting.} The model is also not parameter-matched (ledger 197,008 vs.\ transformer 420,152), and no RL agent was trained.
+
+\section{Related Work}
+\label{sec:related}
+Our work sits between three literatures. On the expressivity side, Hahn~\cite{hahn2020} gives theoretical limitations of self-attention on certain formal languages; finite-precision recurrent networks and their formal-language capacity are studied in~\cite{weiss2018,deletang2023}; linear state-space sequence models~\cite{s4,mamba} make the state-recurrence viewpoint explicit. A recent preprint~\cite{topological} argues that state tracking in transformers is constrained by depth and topology. More directly, Merrill et al.~\cite{merrill2024} show that state-space models such as S4 and Mamba are confined to $\mathsf{TC}^0$ and cannot track permutation composition such as the S5 word problem; this motivates our empirical choice of S5 state tracking and frames our negative default-scale result without implying that ledgered attention escapes the same limitation. Grazzi et al.~\cite{grazzi2025} prove that finite-precision linear RNNs whose state-transition matrices have only positive eigenvalues cannot solve parity, while extending the range to negative eigenvalues enables state tracking. In the default \url{pre_read} local linearization of our layer, the state-transition Jacobian $D$ is diagonal with eigenvalues $1-a_kg_d\in(0,1)$, placing this implemented default in the positive-eigenvalue regime. Our increment is not a general theorem about all linear RNNs; it is layer-specific: we derive the local Jacobian of the implemented gated replacement, prove a shared-scalar one-step barrier without simplex normalization (Theorem~\ref{thm:shared}), formalize the core identities in Lean~4, and isolate the \texttt{tanh} and decoupled-address escape routes.
+
+On the architectural side, gated recurrent memories and writable memory networks carry explicit state: LSTMs~\cite{lstm} and memory networks~\cite{memnn} are early examples, Neural Turing Machines~\cite{ntm} and differentiable neural computers~\cite{dnc} make external memory addressable and writable, linear attention has been interpreted as fast-weight programming~\cite{schlag2021}, and delta-rule variants such as Gated DeltaNet~\cite{gateddelta} add targeted erasure and correction via rank-one or Householder-style state updates. Our layer shares the explicit read/write register view with these systems, but its write is a low-rank, coordinate-wise bounded replacement rather than a high-capacity outer-product or delta-rule memory. We therefore analyze that specific replacement's exact directional-coupling and one-step obstruction instead of proposing a high-capacity architecture. Our contribution is not a general transformer lower bound; it is a family of exact, layer-local statements about a specific gated register write, with machine-checked proofs for the linearized and one-hot nonnegative slices.
+
+On the verification side, Lean~4~\cite{lean4} and Mathlib~\cite{mathlib} provide the proof assistant and library used here. The 41-item development is modest in size but deliberately separates algebraic identities from modeling claims: the Lean theorems concern the linearized steady-state idealization and the forced one-hot probe, not a full nonlinear transformer. The companion ledgered-transport manuscript studies a physical transport analogy; the present paper is self-contained and focuses on coupling and expressivity.
+
+Finally, our treatment of evidence is close in spirit to reproducibility checklists: every empirical table is tied to a script and a log, the finite certificates are stored as weights, and the independent verifier avoids both PyTorch and retraining. This is also why we report negative results---failed seeds, budget scans that do not rescue them, and the \texttt{tanh} counterexample---rather than presenting only successful configurations.
+
+\section{Discussion and Limitations}
+\label{sec:evidence}
+\paragraph{What is proved.}
+The wedge-product identities (Theorems~\ref{thm:scalar-wedge}--\ref{thm:nchannel}) are proved in Lean under their stated invertibility and reciprocity hypotheses. The linear toggle obstruction (Proposition~\ref{prop:linear-toggle}) and the nonnegative one-hot barriers (Theorems~\ref{thm:per-register}--\ref{thm:shared}) are Lean theorems. Proposition~\ref{prop:l2a} is a paper proof whose two ingredients---static attention constancy and coordinate-wise affine contraction---are elementary; it has not been formalized in Lean. The Lean~4 development machine-checks 41 theorems, lemmas, and witnesses for the core algebraic identities and the restricted one-step write barriers; the remaining paper-level proofs and empirical claims follow their own stated evidence standards.
+
+\paragraph{What is not proved.}
+\begin{itemize}[leftmargin=1.6em]
+\item The $n$-channel formula requires reciprocal read/write $C=B\T$. For $C=B\T+\Delta$, Eq.~\eqref{eq:nonrecip-decomp} gives the exact identity with the extra term $\skewop(\Delta MB)$; what remains open is a simple $D$-only structural pricing or classification of that mismatch term without reciprocity.
+\item For the unprojected full layer, the one-step barrier does not iterate because the written state becomes soft; the explicit two-step example in \S\ref{sec:barrier} shows the argmax can flip once the state leaves the one-hot slice. Multi-step evolution of the soft state is open.
+\item L3 (post-read plus MLP write controller) is a construction sketch plus toy evidence. It is not a finite-$T$ $\varepsilon$-approximation theorem; LayerNorm handling, GELU interpolation, error accumulation, and weight verification remain to be closed.
+\item Seed success rates are not existence proofs for all random initializations or all architectures. The finite certificates cover two stored weight configurations.
+\item The empirical probes in \S\ref{sec:empirical} are small default-scale experiments (three layers, $d_{\mathrm{model}}=64$, 10 seeds, 600--4000 steps) on CPU and one A100. They are not large-scale scaling laws, and no billion-token training run was performed; the scaling-task loss comparison is a same-token comparison with a $1.17\times$ matrix-multiply FLOP ratio, not a wall-clock or general-efficiency result. The $T_{\mathrm{train}}=96$ experiment keeps 600 steps, so it triples training tokens and is not a same-token control; it has an unresolved optimization-budget confound.
+\item The pass@$K$/G-Pass@$k$/mG-Pass@$k$ results measure sampling behavior of stored state-tracking checkpoints on one fixed evaluation set. They do not establish that RL would be effective or ineffective, and no RL agent was trained.
+\item No pure feed-forward transformer lower bound is proved here. The formal four-experiment scripts \texttt{exp1}--\texttt{exp4} are evaluated empirically in \S\ref{sec:empirical}, but only at the small configurations described there; no pure feed-forward lower bound follows from those measurements.
+\item The formal claims rest on the Lean~4 development, clean rebuild, and axiom audit; no separately printed full \texttt{leanchecker} kernel-replay transcript for \texttt{Audit} is claimed. The independent replay record and its empty-output caveats are documented in the Reproducibility and artifact map.
+\end{itemize}
+
+\paragraph{Why keep \texttt{tanh} as default?}
+The \texttt{tanh} candidate is outside Theorem~\ref{thm:shared}, and its counterexample is a genuine expressivity route rather than an implementation bug. Keeping it as the library default preserves comparability with the existing baselines (toggle, 3-state cycle, $K=2$, decoupling experiments). The \texttt{sigmoid} variant is available explicitly and is the one covered by the shared-scalar theorem. Reporting both modes is more informative than hiding the counterexample: the paper has a nonnegative impossibility theorem and a signed-candidate escape route side by side.
+
+\paragraph{Threats to validity.}
+The toy experiments use small $d_{\mathrm{model}}$, short training lengths, and a limited number of seeds; they are intended as probes, not benchmark claims. The full-layer alignment uses randomized parameter draws and floating-point comparison, not exhaustive verification. The four-transition certificates depend on the hard projection definition; straight-through gradients are a training device and do not alter the certificate's forward semantics. Finally, the linearized model is an analytic idealization: its no-go results constrain the linearized steady-state coupling, not every nonlinear ledger.
+
+For the empirical suite in \S\ref{sec:empirical}, the main threats are scale, budget, and evaluation scope. All models are small (three layers at $d_{\mathrm{model}}=64$), the state-tracking and scaling comparisons are not parameter-matched (ledger 197,008 and 190,241 parameters versus transformer 420,152 and 413,385), and ten seeds give limited resolution for rare events. The fixed evaluation set supports position-resolved comparisons across training lengths, but it does not cover every possible sequence distribution. Crucially, training loss averages over positions, so increasing $T_{\mathrm{train}}$ at fixed steps reduces the per-position gradient weight; $T_{\mathrm{train}}=96$ also triples the token budget. The state-tracking probes therefore do not disentangle training length, optimization steps, per-position gradient weighting, and total tokens. In particular, the $T_{\mathrm{train}}=96$ run degrades at early positions, including ledger $t=0$, so its tail boundary is not attributable to length and the experiment is a fixed-budget null result rather than a test of the length hypothesis. Similarly, the G-Pass@$k$ diagnostics describe how often stored checkpoints reproduce a correct answer under i.i.d.\ sampling; they do not measure the effect of policy-gradient updates, reward shaping, or exploration in RL. The decisive same-token control is a same-token-budget run: $T_{\mathrm{train}}=96$ for 200 steps versus $T_{\mathrm{train}}=32$ for 600 steps (both $1{,}228{,}800$ tokens), or equivalently $T_{\mathrm{train}}=32$ for 1800 steps versus $T_{\mathrm{train}}=96$ for 600 steps (both $3{,}686{,}400$ tokens). The 200-step $T_{\mathrm{train}}=96$ arm costs one third of the completed run. We leave this control as the next experiment and make no claim about its outcome. On S5, the direct next GPU experiment is to compare the default \url{pre_read} layer against \url{post_read} with linear and MLP write controllers under these same-token controls, testing the theoretical prediction that \url{post_read} breaks the diagonal state Jacobian and can create a target difference; that comparison is not a result reported here.
+
+\section{Conclusion}
+Ledgered attention admits a clean algebraic theory of directional coupling: in the linearized steady state, non-reciprocity is priced by wedge products and by the antisymmetric part of the ledger map, and a reciprocally read/written ledger with symmetric self-map or rank-one write cannot generate directionality. For the implemented default \url{pre_read} layer, the local state Jacobian $D=\mathrm{diag}(1-a_kg_d)$ is diagonal, symmetric, and positive definite with entries in $(0,1)$, so the dynamic antisymmetric term vanishes under reciprocal read/write; for non-reciprocal read/write, Eq.~\eqref{eq:nonrecip-decomp} gives the exact decomposition and isolates the remaining mismatch term. The same layer exposes a sharp expressivity boundary once states are forced one-hot under hard projection and writes are nonnegative and bounded: a single gated write cannot move the argmax, for per-register gates on the simplex and even for shared scalar gates without the simplex normalization. This is a single-step statement; without hard projection the barrier does not iterate, as the explicit two-step soft-state example in \S\ref{sec:barrier} shows. The boundary is not universal: signed \texttt{tanh} candidates escape it, decoupled addresses with per-register controllers can find solutions on some seeds, and a post-read MLP controller shows promising toy extrapolation, though its finite-$T$ approximation remains unproved. The Lean~4 development machine-checks 41 theorems, lemmas, and witnesses for the core algebraic identities and the restricted one-step write barriers; exact rational checks and finite weight certificates make the proved portion auditable and reproducible, and the final boundary tables mark precisely where proof ends and experiment or conjecture begins. Overall, this is an architectural boundary study, not a claim that ledgered attention outperforms transformers.
+
+The empirical probes give a deliberately narrow picture of the current default-scale implementation. At 600 steps on S5 state tracking, the ledger trails the transformer and neither model extrapolates; parameter matching and shallower ledgers do not rescue the default gap---indeed, a widened ledger with 433,680 parameters, 3.2\% more than the default transformer's 420,152, still trails it at every length---while MQAR reaches ceiling for both models once training is extended to 4000 steps. The scaling comparison is numerically close under matched tokens but carries a $1.17\times$ matrix-multiply FLOP ratio and a much larger wall-clock cost for the ledger; it is not a large-scale win. Most importantly for sequence-level behavior, position-resolved sampling shows that repeatable correctness is concentrated near the start. At temperature 1.0 and $K\ge8$, the cross-seed 95\% CI boundary for strict G is $t=6\to5$ on the ledger versus $t=18\to16$ on the transformer (mG: $t=9\to7$ versus $t=22\to19$, with $T_{\mathrm{train}}=32\to96$); per-seed $K=8$ cliffs are later (ledger $10$--$14\to9$--$10$, transformer $22$--$26\to20$--$23$). A single-seed latest position is a maximum over 96 noisy positions and is upward-biased, whereas the CI boundary is a conservative lower envelope; at temperature 1.0 the two bracket the cliff at ledger $[5,\,9\text{--}10]$ and transformer $[16,\,20\text{--}23]$ rather than providing a point estimate. The pooled values $t=22\to20$ and $t=24\to21$ are driven by the transformer at temperature 0.7 and are not the ledger boundary. Tail positions, the last position, and whole sequences lack stable cross-seed signal, although tail pass@$K$ shows occasional passes above the uniform baseline rather than pure noise. Because the $T_{\mathrm{train}}=96$ run also degrades at early positions including ledger $t=0$ and the 600-step runs are still improving, this is a fixed-budget measurement, not a learnability result. A zero-training soft-register probe finds read concentration peaking near the CI boundary for $T_{\mathrm{train}}=96$ (for $T_{\mathrm{train}}=32$ the mean-curve early low is an averaging artifact), but no sharp state-softening cliff and signed register states that never approach one-hot throughout. A second zero-training pass finds smoothly varying write contraction and effective half-lives of about 19--25 steps at late positions, with cross-register variance about an order of magnitude below cross-coordinate variance; these are descriptive and do not establish a state-level mechanism. No RL claim is warranted.
+
+\section*{Reproducibility and artifact map}
+The supporting repository contains: \url{LedgeredAttention/*.lean} (Lean development); \url{replication/grokbot/audit_replay_20261223.txt} (independent printed \texttt{\#print axioms} replay for all 41 items); \url{reference/model.py} and \url{reference/numeric_check.py}; probe scripts \url{experiments/exp0_toggle.py}, \url{experiments/l2b_onehot_probe.py}, \url{experiments/align_full_layer.py}, \url{experiments/scalar_pm1_control.py}, \url{experiments/probe_budget_scan.py}; certificate tooling \url{experiments/transition_certificate.py} and JSON files under \url{experiments/certificates/}; and logs under \url{experiments/logs/}. The pure-standard-library verification command is
+\begin{verbatim}
+python experiments/transition_certificate.py --verify-json
+\end{verbatim}
+and was also exercised with \texttt{python -S} to disable site-packages.
+
+\begin{sloppypar}
+\paragraph{Lean verification record and replay caveat.}
+The local clean rebuild completed in 49.1\,s over 1266 jobs (\url{experiments/logs/verify_clean_41.log}); a source scan reports zero \texttt{sorry} and no custom \texttt{axiom} or \texttt{opaque} declarations; and \texttt{\#print axioms} over all 41 items depends only on \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound} (\url{scripts/audit_output.txt}). The recorded local verification did not complete a \texttt{leanchecker} kernel replay: the verification script skipped the checker, and an unparameterized run was stopped after more than five minutes while scanning dependencies. A subsequent independent replication on Debian~13 with Lean~4.34.1 completed module-local replays for the eight modules listed in \url{replication/grokbot/ENVIRONMENT.txt}, all with exit code 0; \texttt{LedgeredAttention.Audit}, which prints the axiom audit and declares no theorems, was not among those eight. A later replay of \texttt{LedgeredAttention.Audit} in that environment also exited with code 0 but produced empty output, so that exit code alone is not independent evidence that any axiom check ran. A final replay of \texttt{lake env lean LedgeredAttention/Audit.lean} in a clean temporary Lake build against the pinned Mathlib revision exited with code 0 and printed all 41 \texttt{\#print axioms} lines, each listing only \texttt{propext}, \texttt{Classical.choice}, and \texttt{Quot.sound}; it is archived as \url{replication/grokbot/audit_replay_20261223.txt}. No separately printed full \texttt{leanchecker} kernel-replay transcript for \texttt{Audit} is claimed.
+
+The empirical probes of \S\ref{sec:empirical} are archived in the companion experiment farm as PHASE7--PHASE14 reports, with per-seed logs, checkpoints, and summaries. The sampling study is under \url{results/phase12_exp1_gpassk/} (fixed $T_{\mathrm{train}}=32$ checkpoints) and \url{results/phase13_exp1_train96/} (the $T_{\mathrm{train}}=96$ retraining, PHASE11 recomputation, and pass@$K$/G-Pass@$k$/mG-Pass@$k$ comparisons). The evaluation code is \texttt{phase13\_eval\_one.py}; the self-check is \texttt{phase13\_selfcheck.py}; checkpoint SHA-256 values and fixed-evaluation-set hashes are recorded in the manifests.
+
+The strict-G curve and the mG upper-truncation sensitivity use \texttt{paper/make\_fig\_strictg.py}, producing \texttt{paper/fig\_strict\_g\_vs\_t.pdf} and \texttt{paper/mg\_interval\_sensitivity.json} from the per-seed PHASE12/PHASE13 arrays. The per-seed cliff ranges in Table~\ref{tab:disappearance-t96} are produced by \texttt{paper/analyze\_per\_seed\_cliffs.py} and recorded in \texttt{paper/per\_seed\_cliffs.json}. The soft-register diagnostic in \S\ref{sec:empirical-sampling} is produced by \texttt{paper/analyze\_soft\_registers.py}, recorded in \texttt{paper/soft\_register\_curves.json}, and plotted by \texttt{paper/make\_fig\_soft\_registers.py} into \texttt{paper/fig\_soft\_registers.pdf}. The write-contraction and cross-register diagnostics are produced by \texttt{paper/analyze\_write\_memory.py}, summarized by \texttt{paper/summarize\_phase14\_diagnostics.py}, recorded in \texttt{paper/phase14\_diagnostics\_summary.json} and \texttt{paper/phase14\_position\_curves.csv}, and plotted by \texttt{paper/make\_fig\_phase14.py} into \texttt{paper/fig\_phase14\_diagnostics.pdf}. The pre-diagnostic checkpoint and evaluation-set hash check is \texttt{paper/verify\_phase14\_checkpoints.py}; the complete archived PHASE14 outputs are under \texttt{results/phase14\_paper\_v04/} on the experiment farm. \texttt{reference/numeric\_check.py} prints the actual number of tested cases (465/465 for the first family and 180/180 for the fourth, with the 35 and 20 $d=1$ cases explicitly skipped) rather than the nominal 500/500 and 200/200. These empirical artifacts are not part of the public v0.2 theorem-repository commit; the compact scripts, figures, and summaries listed here are included in the v0.4 empirical snapshot at commit \texttt{f8df31bf2a35744d53f4d5694f69d49d7e4d7900}.
+
+The artifact is publicly available at \url{https://github.com/CYD-PRC/ledgered-attention}. The theoretical baseline of this manuscript is pinned to commit \texttt{8ab6c6c32bf3bd481d05453adbedfac4711af57b} (v0.2 theory source); the empirical snapshot is pinned to commit \texttt{f8df31bf2a35744d53f4d5694f69d49d7e4d7900} (v0.4 empirical snapshot). The independent replication record, including the \texttt{leanchecker} results, is \url{https://github.com/CYD-PRC/ledgered-attention/blob/8ab6c6c32bf3bd481d05453adbedfac4711af57b/replication/grokbot/ENVIRONMENT.txt}.
+\end{sloppypar}
+
+\section*{AI assistance and responsibility}
+\phantomsection\label{sec:disclosure}
+The author used multiple AI systems, including Doubao, Kimi, and GLM, for idea exploration, Lean proof engineering, reference implementation, experiment scripting, artifact verification, and manuscript drafting. These contributions were iterative and are not assigned a numerical percentage. In addition, Grokbot independently completed a replication run on a virtual machine provided by SpaceXSI. All theorem statements and numerical certificates are independently checkable from the accompanying artifacts. The author reviewed and approved the final manuscript and takes full responsibility for its content.
+
+\begin{thebibliography}{99}
+\small
+\bibitem{vaswani2017}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, L.~Kaiser, and I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2017.
+
+\bibitem{hahn2020}
+M.~Hahn.
+\newblock Theoretical limitations of self-attention in neural sequence models.
+\newblock \emph{Transactions of the Association for Computational Linguistics}, 8:156--171, 2020.
+
+\bibitem{weiss2018}
+G.~Weiss, Y.~Goldberg, and E.~Yahav.
+\newblock On the practical computational power of finite precision RNNs for language recognition.
+\newblock arXiv:1805.04908, 2018.
+
+\bibitem{deletang2023}
+G.~Del\'etang, A.~Ruoss, J.~Grau-Moya, T.~Genewein, L.~K. Wenliang, E.~Catt, C.~Cundy, M.~Hutter, S.~Legg, J.~Veness, and P.~A. Ortega.
+\newblock Neural networks and the Chomsky hierarchy.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2023.
+\newblock arXiv:2207.02098.
+
+\bibitem{lstm}
+S.~Hochreiter and J.~Schmidhuber.
+\newblock Long short-term memory.
+\newblock \emph{Neural Computation}, 9(8):1735--1780, 1997.
+
+\bibitem{memnn}
+J.~Weston, S.~Chopra, and A.~Bordes.
+\newblock Memory networks.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2015.
+\newblock arXiv:1410.3916.
+
+\bibitem{ntm}
+A.~Graves, G.~Wayne, and I.~Danihelka.
+\newblock Neural Turing machines.
+\newblock arXiv:1410.5401, 2014.
+
+\bibitem{dnc}
+A.~Graves et al.
+\newblock Hybrid computing using a neural network with dynamic external memory.
+\newblock \emph{Nature}, 538(7626):471--476, 2016.
+
+\bibitem{s4}
+A.~Gu, K.~Goel, and C.~R\'e.
+\newblock Efficiently modeling long sequences with structured state spaces.
+\newblock arXiv:2110.13985, 2022.
+
+\bibitem{mamba}
+A.~Gu and T.~Dao.
+\newblock Mamba: Linear-time sequence modeling with selective state spaces.
+\newblock arXiv:2312.00752, 2023.
+
+\bibitem{schlag2021}
+I.~Schlag, K.~Irie, and J.~Schmidhuber.
+\newblock Linear transformers are secretly fast weight programmers.
+\newblock In \emph{Proceedings of the 38th International Conference on Machine Learning (ICML)}, PMLR 139:9355--9366, 2021.
+
+\bibitem{gateddelta}
+S.~Yang, J.~Kautz, and A.~Hatamizadeh.
+\newblock Gated delta networks: Improving Mamba2 with delta rule.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2025.
+\newblock arXiv:2412.06464.
+
+\bibitem{merrill2024}
+W.~Merrill, J.~Petty, and A.~Sabharwal.
+\newblock The illusion of state in state-space models.
+\newblock In \emph{Proceedings of the 41st International Conference on Machine Learning (ICML)}, pages 35492--35506, 2024.
+
+\bibitem{grazzi2025}
+R.~Grazzi, J.~Siems, J.~Franke, A.~Zela, F.~Hutter, and M.~Pontil.
+\newblock Unlocking state-tracking in linear RNNs through negative eigenvalues.
+\newblock In \emph{International Conference on Learning Representations (ICLR)}, 2025 (Oral).
+
+\bibitem{gpassk}
+J.~Liu, H.~Liu, L.~Xiao, Z.~Wang, K.~Liu, S.~Gao, W.~Zhang, S.~Zhang, and K.~Chen.
+\newblock Are your LLMs capable of stable reasoning?
+\newblock In \emph{Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL)}, 2025.
+\newblock arXiv:2412.13147.
+
+\bibitem{topological}
+M.~C. Mozer, S.~A. Siddiqui, and R.~Liu.
+\newblock The topological trouble with transformers.
+\newblock arXiv:2604.17121v5, 2026.
+
+\bibitem{lean4}
+L.~de~Moura and S.~Ullrich.
+\newblock The Lean 4 theorem prover and programming language.
+\newblock In \emph{Automated Deduction -- CADE 28}, 2021.
+
+\bibitem{mathlib}
+The mathlib Community.
+\newblock The Lean mathematical library.
+\newblock In \emph{Proceedings of the 9th ACM SIGPLAN International Conference on Certified Programs and Proofs (CPP)}, 2020.
+\end{thebibliography}
+
+\end{document}
