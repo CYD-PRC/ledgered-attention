@@ -92,17 +92,21 @@ def main():
     check("wedge(q,k) + wedge(c,b)/(1-d)", wedge(q, k) + wedge(c, b) / (1 - d), F(5))
 
     # --- 1. 标量楔积定律：随机有理数核对 ---
-    print("== 1. 标量楔积定律（random, 500 例）==")
+    print("== 1. 标量楔积定律（random, 500 draws）==")
+    tested = 0
+    skipped = 0
     for _ in range(500):
         q, k, b, c = rand_vec(rng), rand_vec(rng), rand_vec(rng), rand_vec(rng)
         d = F(rng.randint(-5, 4), rng.randint(1, 5))
         if d == 1:
+            skipped += 1
             continue
         A = [[q[i] * k[j] for j in range(2)] for i in range(2)]
         L = [[c[i] * b[j] / (1 - d) for j in range(2)] for i in range(2)]
         T = add(A, L)
         assert defect(T) == wedge(q, k) + wedge(c, b) / (1 - d)
-    print("  [PASS] 500/500")
+        tested += 1
+    print(f"  [PASS] {tested}/{tested} tested ({skipped} skipped: d=1)")
 
     # --- 2. 两寄存器账本（C = Bᵀ）：defect = det(B)(D12-D21)/det(I-D) ---
     print("== 2. 两寄存器账本楔积定律（random, 500 例）==")
@@ -136,16 +140,20 @@ def main():
     print("  [PASS] 200/200")
 
     # --- 4. 稳态：s = d s + <b,x> 的解 ---
-    print("== 4. 账本稳态方程（random, 200 例）==")
+    print("== 4. 账本稳态方程（random, 200 draws）==")
+    tested = 0
+    skipped = 0
     for _ in range(200):
         d = F(rng.randint(-3, 2), rng.randint(1, 4))
         if d == 1:
+            skipped += 1
             continue
         b, x = rand_vec(rng), rand_vec(rng)
         dot = b[0] * x[0] + b[1] * x[1]
         s = dot / (1 - d)
         assert s == d * s + dot
-    print("  [PASS] 200/200")
+        tested += 1
+    print(f"  [PASS] {tested}/{tested} tested ({skipped} skipped: d=1)")
 
     print("\nALL NUMERIC CHECKS PASSED")
 
